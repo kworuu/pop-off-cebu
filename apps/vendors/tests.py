@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.test import SimpleTestCase
 from django.utils import timezone
+from django.db import IntegrityError, transaction
 
 from datetime import timedelta
 from apps.events.tests import EventTestBase, make_event
@@ -11,7 +12,7 @@ from apps.permits.services import attach_compliance_gaps
 from .forms import BoothApplicationForm
 from .selectors import events_needing_vendors, open_booth_tiers
 from .selectors import tiers_with_applications
-from .forms import ApplicationReviewForm, BoothApplicationForm
+from .forms import ApplicationReviewForm, BoothApplicationForm, BoothTierForm
 
 User = get_user_model()
 
@@ -778,3 +779,219 @@ class ComplianceWarningTests(ApplicationTestBase):
     # --- event page
     def test_event_page_lists_required_documents(self):
         self.assertContains(self.client.get(self.detail_url), "Requires: Health card")
+
+
+class RemainingSlotsTests(EventTestBase):
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.tier = make_tier(self.event, slots_total=2)
+        self.directory_url = reverse("vendors:booth_directory")
+
+    def apply_as(self, name, status):
+        vendor = User.objects.create_user(name, password="pw-12345-test", role="VENDOR")
+        return BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=vendor,
+            product_description="Hand-poured soy candles", status=status,
+        )
+
+    def directory_row(self):
+        return list(self.client.get(self.directory_url).context["tiers"])[0]
+
+    def test_only_approved_applications_use_a_slot(self):
+        for i, status in enumerate(("APPROVED", "PENDING", "WAITLISTED", "REJECTED", "WITHDRAWN")):
+            self.apply_as(f"v{i}", status)
+        row = self.directory_row()
+        self.assertEqual(row.approved, 1)
+        self.assertEqual(row.remaining, 1)
+
+    def test_directory_shows_remaining_of_total(self):
+        self.apply_as("v1", "APPROVED")
+        self.assertContains(self.client.get(self.directory_url), "1 of 2")
+
+    def test_full_tier_shows_full(self):
+        self.apply_as("v1", "APPROVED")
+        self.apply_as("v2", "APPROVED")
+        response = self.client.get(self.directory_url)
+        self.assertContains(response, "Full")
+        self.assertNotContains(response, "0 of 2")
+
+    def test_tier_with_no_applications_shows_all_slots(self):
+        self.assertContains(self.client.get(self.directory_url), "2 of 2")
+
+    def test_directory_is_still_a_single_query(self):
+        self.apply_as("v1", "APPROVED")
+        with self.assertNumQueries(1):
+            rows = list(open_booth_tiers())
+            self.assertEqual(rows[0].remaining, 1)
+            self.assertEqual(rows[0].event.venue.district.name, "Cebu City")
+
+    def test_event_page_and_directory_agree(self):
+        self.apply_as("v1", "APPROVED")
+        detail = self.client.get(reverse("events:detail", args=[self.event.slug]))
+        self.assertEqual(detail.context["booth_tiers"][0].remaining, self.directory_row().remaining)
+
+
+class RoleGuardMatrixTests(EventTestBase):
+    """Every protected vendors URL against every role, in one table."""
+
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.tier = make_tier(self.event)
+        self.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        self.application = BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=self.vendor,
+            product_description="Hand-poured soy candles",
+        )
+        self.users = {
+            "ORGANIZER": self.organizer, "VENDOR": self.vendor,
+            "ATTENDEE": self.attendee, "PERFORMER": self.performer,
+        }
+        self.events_list = reverse("events:list")
+
+    def endpoints(self):
+        """(name, method, url, the one role allowed in)"""
+        return [
+            ("tier_create", "get", reverse("vendors:tier_create", args=[self.event.slug]), "ORGANIZER"),
+            ("tier_edit", "get", reverse("vendors:tier_edit", args=[self.tier.pk]), "ORGANIZER"),
+            ("tier_delete", "post", reverse("vendors:tier_delete", args=[self.tier.pk]), "ORGANIZER"),
+            ("needs_vendors", "get", reverse("vendors:needs_vendors"), "ORGANIZER"),
+            ("event_applications", "get", reverse("vendors:event_applications", args=[self.event.slug]), "ORGANIZER"),
+            ("review", "post", reverse("vendors:review", args=[self.application.pk]), "ORGANIZER"),
+            ("apply", "get", reverse("vendors:apply", args=[self.tier.pk]), "VENDOR"),
+            ("my_applications", "get", reverse("vendors:my_applications"), "VENDOR"),
+            ("withdraw", "post", reverse("vendors:withdraw", args=[self.application.pk]), "VENDOR"),
+        ]
+
+    def call(self, method, url):
+        return getattr(self.client, method)(url)
+
+    def test_anonymous_is_sent_to_login_everywhere(self):
+        for name, method, url, _role in self.endpoints():
+            with self.subTest(endpoint=name):
+                response = self.call(method, url)
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response.url.startswith(reverse("login:login")))
+
+    def test_wrong_roles_are_bounced_to_the_events_list_and_change_nothing(self):
+        for name, method, url, allowed in self.endpoints():
+            for role, user in self.users.items():
+                if role == allowed:
+                    continue
+                with self.subTest(endpoint=name, role=role):
+                    self.client.force_login(user)
+                    response = self.call(method, url)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(response.url, self.events_list)
+        self.assertTrue(BoothTier.objects.filter(pk=self.tier.pk).exists())
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, "PENDING")
+
+    def test_the_right_role_is_not_bounced(self):
+        # withdraw runs last because it changes the application
+        for name, method, url, allowed in self.endpoints():
+            with self.subTest(endpoint=name):
+                self.client.force_login(self.users[allowed])
+                response = self.call(method, url)
+                self.assertIn(response.status_code, (200, 302))
+                if response.status_code == 302:
+                    self.assertNotEqual(response.url, self.events_list)
+
+
+class DuplicateApplicationRuleTests(EventTestBase):
+    def test_database_rejects_a_second_application_for_the_same_tier(self):
+        event = make_event(self.organizer, self.venue)
+        tier = make_tier(event)
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        BoothApplication.objects.create(booth_tier=tier, vendor=vendor, product_description="First one here")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            BoothApplication.objects.create(booth_tier=tier, vendor=vendor, product_description="Second one here")
+        self.assertEqual(BoothApplication.objects.count(), 1)
+
+
+class CapacityAfterWithdrawTests(ApplicationTestBase):
+    def test_withdrawing_an_approved_vendor_lets_a_waitlisted_one_in(self):
+        approved = BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=self.vendor,
+            product_description="Hand-poured soy candles", status="APPROVED",
+        )
+        other = User.objects.create_user("ven2", password="pw-12345-test", role="VENDOR")
+        waitlisted = BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=other,
+            product_description="Soaps and scrubs", status="WAITLISTED",
+        )
+        review_url = reverse("vendors:review", args=[waitlisted.pk])
+
+        self.client.force_login(self.organizer)  # tier has one slot and it is taken
+        self.client.post(review_url, {"decision": "APPROVED", "organizer_notes": ""})
+        waitlisted.refresh_from_db()
+        self.assertEqual(waitlisted.status, "WAITLISTED")
+
+        self.client.force_login(self.vendor)
+        self.client.post(reverse("vendors:withdraw", args=[approved.pk]))
+
+        self.client.force_login(self.organizer)
+        self.client.post(review_url, {"decision": "APPROVED", "organizer_notes": ""})
+        waitlisted.refresh_from_db()
+        self.assertEqual(waitlisted.status, "APPROVED")
+
+
+class TierSlotsGuardTests(EventTestBase):
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.tier = make_tier(self.event, slots_total=3)
+        for i, status in enumerate(("APPROVED", "APPROVED", "PENDING", "WAITLISTED")):
+            vendor = User.objects.create_user(f"v{i}", password="pw-12345-test", role="VENDOR")
+            BoothApplication.objects.create(booth_tier=self.tier, vendor=vendor,
+                                            product_description="Product range", status=status)
+
+    def form(self, slots):
+        data = {"name": "Dry goods", "booth_category": "DRY_GOODS", "max_width_m": "2",
+                "max_depth_m": "2", "power_watts": 0, "fee": "500", "slots_total": slots,
+                "guidelines": ""}
+        return BoothTierForm(data, instance=self.tier)
+
+    def test_cannot_offer_fewer_slots_than_approved_vendors(self):
+        form = self.form(1)
+        self.assertFalse(form.is_valid())
+        self.assertIn("2 vendor(s) are already approved", form.errors["slots_total"][0])
+
+    def test_can_reduce_to_exactly_the_approved_count(self):
+        self.assertTrue(self.form(2).is_valid())
+
+    def test_can_increase_slots(self):
+        self.assertTrue(self.form(10).is_valid())
+
+    def test_pending_and_waitlisted_do_not_hold_slots_back(self):
+        # 2 approved + 1 pending + 1 waitlisted: going down to 2 is allowed
+        self.assertTrue(self.form(2).is_valid())
+
+
+class VendorsAdminTests(EventTestBase):
+    def setUp(self):
+        self.admin_user = User.objects.create_superuser("boss", "boss@example.com", "pw-12345-test")
+        self.event = make_event(self.organizer, self.venue)
+        self.tier = make_tier(self.event, name="Hot food")
+        self.vendor = User.objects.create_user("kiko", password="pw-12345-test", role="VENDOR")
+        other = User.objects.create_user("ana", password="pw-12345-test", role="VENDOR")
+        BoothApplication.objects.create(booth_tier=self.tier, vendor=self.vendor,
+                                        product_description="Candles", status="WAITLISTED")
+        BoothApplication.objects.create(booth_tier=self.tier, vendor=other,
+                                        product_description="Soaps", status="PENDING")
+        self.client.force_login(self.admin_user)
+
+    def test_changelists_render(self):
+        for name in ("admin:vendors_boothtier_changelist", "admin:vendors_boothapplication_changelist"):
+            with self.subTest(page=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_applications_are_searchable_by_vendor_username(self):
+        response = self.client.get(reverse("admin:vendors_boothapplication_changelist"), {"q": "kiko"})
+        self.assertContains(response, "kiko")
+        self.assertNotContains(response, "ana -&gt;")
+
+    def test_applications_can_be_filtered_by_waitlisted_status(self):
+        response = self.client.get(reverse("admin:vendors_boothapplication_changelist"),
+                                   {"status__exact": "WAITLISTED"})
+        self.assertContains(response, "kiko")
+        self.assertNotContains(response, "ana -&gt;")

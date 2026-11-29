@@ -26,8 +26,16 @@ class BoothTierForm(forms.ModelForm):
         for name in ("max_width_m", "max_depth_m"):
             if cleaned.get(name) is not None and cleaned[name] <= 0:
                 self.add_error(name, "Must be greater than zero.")
-        if cleaned.get("slots_total") is not None and cleaned["slots_total"] < 1:
+        slots = cleaned.get("slots_total")
+        if slots is not None and slots < 1:
             self.add_error("slots_total", "Offer at least one slot.")
+        elif slots is not None and self.instance.pk:
+            approved = self.instance.applications.filter(status=APPLICATION_APPROVED).count()
+            if slots < approved:
+                self.add_error(
+                    "slots_total",
+                    f"{approved} vendor(s) are already approved, so you can't offer fewer than {approved} slots.",
+                )
         return cleaned
 
 class BoothApplicationForm(forms.ModelForm):

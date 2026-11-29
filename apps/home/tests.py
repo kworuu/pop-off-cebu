@@ -1,10 +1,13 @@
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.events.constants import EVENT_PENDING
 from apps.events.tests import EventTestBase, make_event
+
+User = get_user_model()
 
 
 class HomeTests(EventTestBase):
@@ -36,3 +39,29 @@ class HomeTests(EventTestBase):
         response = self.client.get(reverse("home:home"))
         organizer_lane = response.context["lanes"][0]
         self.assertEqual(organizer_lane["url"], reverse("events:create"))
+
+
+class LaneRoutingTests(EventTestBase):
+    def lane_urls(self):
+        response = self.client.get(reverse("home:home"))
+        return {lane["title"]: lane["url"] for lane in response.context["lanes"]}
+
+    def test_vendor_lane_goes_to_booth_directory_for_vendors(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.client.force_login(vendor)
+        self.assertEqual(self.lane_urls()["Vendor"], reverse("vendors:booth_directory"))
+
+    def test_vendor_lane_goes_to_events_for_other_roles(self):
+        for user in (self.attendee, self.organizer):
+            self.client.force_login(user)
+            self.assertEqual(self.lane_urls()["Vendor"], reverse("events:list"))
+
+    def test_vendors_other_lanes_still_go_to_events(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.client.force_login(vendor)
+        urls = self.lane_urls()
+        for title in ("Organizer", "Performer", "Attendee"):
+            self.assertEqual(urls[title], reverse("events:list"))
+
+    def test_vendor_lane_for_anonymous_still_points_to_registration(self):
+        self.assertEqual(self.lane_urls()["Vendor"], reverse("register:register"))
