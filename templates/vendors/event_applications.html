@@ -14,6 +14,9 @@
     <div class="window-header"><span>{{ tier.name|upper }}</span>{% include "partials/_window_controls.html" %}</div>
     <div class="window-body scroll-x">
         <p class="meta-line"><strong>{{ tier.approved }}</strong> approved of {{ tier.slots_total }} slot{{ tier.slots_total|pluralize }} / PHP {{ tier.fee }}</p>
+        {% if tier.vendor_requirements %}
+            <p class="meta-line">Requires: {% for p in tier.vendor_requirements %}{{ p.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+        {% endif %}
         {% with applications=tier.applications.all %}
         {% if applications %}
         <table class="table">
@@ -26,6 +29,20 @@
                     <td>
                         <strong>{{ a.vendor.profile.business_or_stage_name|default:"(no business name)" }}</strong><br>
                         <span class="help">{{ a.vendor.username }}</span>
+
+                        {% if a.status != "WITHDRAWN" and a.status != "REJECTED" %}
+                            {% if a.compliance_gaps %}
+                                <div class="compliance-warning">
+                                    <strong>Missing documents</strong>
+                                    <ul class="gap-list">
+                                        {% for gap in a.compliance_gaps %}<li>{{ gap.permit_type.name }}: {{ gap.label }}</li>{% endfor %}
+                                    </ul>
+                                </div>
+                            {% elif tier.vendor_requirements %}
+                                <div class="compliance-ok">Documents verified</div>
+                            {% endif %}
+                        {% endif %}
+                        
                     </td>
                     <td>{{ a.product_description|linebreaksbr }}</td>
                     <td>{% if a.vendor.profile.portfolio_url %}<a href="{{ a.vendor.profile.portfolio_url }}" target="_blank" rel="noopener noreferrer">Portfolio</a>{% else %}<span class="muted">None</span>{% endif %}</td>

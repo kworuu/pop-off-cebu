@@ -24,7 +24,18 @@
         {% else %}
             <p class="meta-line">Applying as <strong>{{ user.profile.business_or_stage_name }}</strong>. Change this in <a href="{% url 'user_settings:settings' %}">Settings</a>.</p>
         {% endif %}
-
+        
+        {% if compliance_gaps %}
+            <div class="notice">
+                <strong>This booth asks for documents you haven't completed yet.</strong>
+                You can still apply, but the organizer will see what is missing.
+                <ul class="gap-list">
+                    {% for gap in compliance_gaps %}<li>{{ gap.permit_type.name }}: {{ gap.label }}</li>{% endfor %}
+                </ul>
+                <a href="{% url 'permits:my_documents' %}">Open My documents</a>
+            </div>
+        {% endif %}
+        
         <form method="post" class="event-form" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}

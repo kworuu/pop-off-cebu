@@ -6,6 +6,7 @@ from django.db import transaction
 
 from apps.events.constants import EVENT_CANCELLED
 from apps.events.models import Event
+from apps.permits.services import attach_compliance_gaps, vendor_compliance_gaps
 from apps.core.decorators import organizer_required
 from .forms import BoothTierForm
 from .models import BoothTier
@@ -99,6 +100,7 @@ def apply_to_tier(request, pk):
             return redirect("vendors:my_applications")
     return render(request, "vendors/apply_form.html", {
         "form": form, "tier": tier, "event": event, "profile_incomplete": profile_incomplete,
+        "compliance_gaps": vendor_compliance_gaps(request.user, tier),
     })
 
 
@@ -139,10 +141,9 @@ def withdraw_application(request, pk):
 @organizer_required
 def event_applications(request, slug):
     event = get_object_or_404(Event, slug=slug, organizer=request.user)
-    return render(request, "vendors/event_applications.html", {
-        "event": event,
-        "tiers": tiers_with_applications(event),
-    })
+    tiers = list(tiers_with_applications(event))
+    attach_compliance_gaps(tiers, event)
+    return render(request, "vendors/event_applications.html", {"event": event, "tiers": tiers})
 
 
 @organizer_required

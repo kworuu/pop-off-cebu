@@ -116,3 +116,32 @@ def vendor_compliance_gaps(vendor, tier):
         if reason:
             gaps.append(ComplianceGap(permit_type=permit_type, reason=reason))
     return gaps
+
+
+def attach_compliance_gaps(tiers, event):
+    """Set `compliance_gaps` (a list of ComplianceGap) on every application of `tiers`.
+
+    `tiers` must be the evaluated tiers of `event`, each with `applications` and
+    `vendor_requirements` prefetched (see vendors.selectors.tiers_with_applications).
+    One query for all vendors' documents, however many applications there are.
+    """
+    tiers = list(tiers)
+    vendor_ids = {a.vendor_id for tier in tiers for a in tier.applications.all()}
+    permit_ids = {p.pk for tier in tiers for p in tier.vendor_requirements}
+    records = {}
+    if vendor_ids and permit_ids:
+        records = {
+            (r.vendor_id, r.permit_type_id): r
+            for r in VendorCompliance.objects.filter(
+                vendor_id__in=vendor_ids, permit_type_id__in=permit_ids
+            )
+        }
+    event_day = timezone.localtime(event.end_at).date()
+    for tier in tiers:
+        for application in tier.applications.all():
+            gaps = []
+            for permit_type in tier.vendor_requirements:
+                reason = gap_reason(records.get((application.vendor_id, permit_type.pk)), event_day)
+                if reason:
+                    gaps.append(ComplianceGap(permit_type=permit_type, reason=reason))
+            application.compliance_gaps = gaps

@@ -120,6 +120,10 @@
     font-family: var(--font-mono);
     font-size: 13px;
     font-weight: 600;
+    white-space: nowrap;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .nav-logout-form {
@@ -157,4 +161,14 @@
     color: var(--rust-accent);
     font-family: var(--font-mono);
     font-size: 12px;
+}
+
+.nav-links .button {
+    white-space: nowrap;
+}
+
+@media (max-width: 1180px) {
+    .brand .badge-city {
+        display: none;
+    }
 }
