@@ -336,3 +336,116 @@ class VendorDocumentTests(EventTestBase):
         self.make_record()
         self.client.force_login(self.vendor)
         self.assertContains(self.client.get(self.upload_url), "already on record")
+
+
+# ------------------------------------------------------ admin verification
+
+class VendorComplianceAdminTests(EventTestBase):
+    def setUp(self):
+        self.admin_user = User.objects.create_superuser("boss", "boss@example.com", "pw-12345-test")
+        self.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.health = PermitType.objects.create(
+            code="HEALTH_A", name="Health card", issuing_office="City Health",
+            scope="VENDOR", trigger_rule="ALWAYS", description="",
+        )
+        self.sanitary = PermitType.objects.create(
+            code="SAN_A", name="Sanitary training", issuing_office="City Health",
+            scope="VENDOR", trigger_rule="ALWAYS", description="",
+        )
+        self.future = timezone.localdate() + timedelta(days=200)
+        self.changelist = reverse("admin:permits_vendorcompliance_changelist")
+
+    def record(self, permit_type=None, **overrides):
+        fields = dict(vendor=self.vendor, permit_type=permit_type or self.health,
+                      reference_no="R-1", document="permits/vendors/x.pdf",
+                      status="PENDING", expires_on=self.future)
+        fields.update(overrides)
+        return VendorCompliance.objects.create(**fields)
+
+    def run_action(self, action, *records):
+        self.client.force_login(self.admin_user)
+        return self.client.post(self.changelist, {
+            "action": action, "_selected_action": [r.pk for r in records],
+        }, follow=True)
+
+    def status_of(self, record):
+        record.refresh_from_db()
+        return record.status
+
+    def test_changelist_and_change_page_render(self):
+        record = self.record()
+        self.client.force_login(self.admin_user)
+        response = self.client.get(self.changelist)
+        self.assertContains(response, "R-1")
+        self.assertContains(response, "OK")  # expiry check column
+        change = self.client.get(reverse("admin:permits_vendorcompliance_change", args=[record.pk]))
+        self.assertEqual(change.status_code, 200)
+        self.assertNotContains(change, 'name="vendor"')  # owner is read-only once created
+
+    def test_verify_marks_eligible_documents(self):
+        record = self.record()
+        response = self.run_action("verify_documents", record)
+        self.assertEqual(self.status_of(record), "VERIFIED")
+        self.assertContains(response, "Verified 1 document(s).")
+        self.assertNotContains(response, "Skipped")
+
+    def test_verify_skips_documents_without_a_file(self):
+        record = self.record(document="")
+        response = self.run_action("verify_documents", record)
+        self.assertEqual(self.status_of(record), "PENDING")
+        self.assertContains(response, "Skipped 1")
+
+    def test_verify_skips_documents_past_their_expiry(self):
+        record = self.record(expires_on=timezone.localdate() - timedelta(days=1))
+        response = self.run_action("verify_documents", record)
+        self.assertEqual(self.status_of(record), "PENDING")
+        self.assertContains(response, "past the expiry date")
+
+    def test_verify_accepts_documents_without_an_expiry_date(self):
+        record = self.record(expires_on=None)
+        self.run_action("verify_documents", record)
+        self.assertEqual(self.status_of(record), "VERIFIED")
+
+    def test_verify_mixed_selection_reports_both(self):
+        good = self.record()
+        bad = self.record(permit_type=self.sanitary, document="")
+        response = self.run_action("verify_documents", good, bad)
+        self.assertEqual(self.status_of(good), "VERIFIED")
+        self.assertEqual(self.status_of(bad), "PENDING")
+        self.assertContains(response, "Verified 1 document(s).")
+        self.assertContains(response, "Skipped 1")
+
+    def test_mark_expired(self):
+        record = self.record(status="VERIFIED")
+        response = self.run_action("mark_expired", record)
+        self.assertEqual(self.status_of(record), "EXPIRED")
+        self.assertContains(response, "Marked 1 document(s) as expired.")
+
+    def test_non_staff_cannot_reach_the_admin(self):
+        self.client.force_login(self.vendor)
+        response = self.client.get(self.changelist)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response.url)
+
+    def test_staff_without_permission_is_refused(self):
+        staff = User.objects.create_user("staff", password="pw-12345-test", is_staff=True)
+        record = self.record()
+        self.client.force_login(staff)
+        self.assertEqual(self.client.get(self.changelist).status_code, 403)
+        self.client.post(self.changelist, {"action": "verify_documents",
+                                           "_selected_action": [record.pk]})
+        self.assertEqual(self.status_of(record), "PENDING")
+
+    def test_verified_document_closes_the_compliance_gap(self):
+        event = make_event(self.organizer, self.venue)
+        tier = BoothTier.objects.create(
+            event=event, name="Hot food", booth_category="HOT_COOKING",
+            max_width_m=3, max_depth_m=2, fee=1500, slots_total=2,
+        )
+        BoothTierRequirement.objects.create(booth_tier=tier, permit_type=self.health)
+        record = self.record()
+        self.assertEqual([g.reason for g in vendor_compliance_gaps(self.vendor, tier)], [GAP_PENDING])
+        self.run_action("verify_documents", record)
+        self.assertEqual(vendor_compliance_gaps(self.vendor, tier), [])
+        self.run_action("mark_expired", record)
+        self.assertEqual([g.reason for g in vendor_compliance_gaps(self.vendor, tier)], [GAP_EXPIRED])
