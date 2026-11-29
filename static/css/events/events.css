@@ -155,3 +155,8 @@
 }
 .review-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .button:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
+
+/* ---- vendor documents ---- */
+.status-verified { background: #d1fae5; color: var(--badge-vendor); }
+.status-expired { background: #fee2e2; color: var(--badge-organizer); }
+.status-missing { background: var(--paper-bg); color: var(--text-muted); }

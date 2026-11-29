@@ -77,7 +77,7 @@ class ComplianceGap:
         return GAP_LABELS[self.reason]
 
 
-def _gap_reason(record, event_day):
+def gap_reason(record, event_day):
     """Why `record` does not satisfy a requirement, or None if it does.
 
     A document is good only if a file is attached, staff verified it, and it
@@ -112,7 +112,7 @@ def vendor_compliance_gaps(vendor, tier):
     event_day = timezone.localtime(tier.event.end_at).date()
     gaps = []
     for permit_type in required:
-        reason = _gap_reason(records.get(permit_type.pk), event_day)
+        reason = gap_reason(records.get(permit_type.pk), event_day)
         if reason:
             gaps.append(ComplianceGap(permit_type=permit_type, reason=reason))
     return gaps

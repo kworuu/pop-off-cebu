@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}My documents | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">My documents</h1>
+    <a href="{% url 'vendors:my_applications' %}" class="button secondary">My applications</a>
+</div>
+
+<p class="meta-line">Booths can require these documents. Upload each one once; staff verify it before it counts.</p>
+
+<div class="window-card">
+    <div class="window-header"><span>VENDOR_DOCUMENTS.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if rows %}
+        <table class="table">
+            <thead>
+                <tr><th>Document</th><th>Issued by</th><th>Reference</th><th>Expires</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td><strong>{{ row.permit.name }}</strong>{% if row.permit.description %}<br><span class="help">{{ row.permit.description }}</span>{% endif %}</td>
+                    <td>{{ row.permit.issuing_office }}</td>
+                    <td>{% if row.record.reference_no %}{{ row.record.reference_no }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{% if row.record.expires_on %}{{ row.record.expires_on|date:"M j, Y" }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td><span class="status-badge status-{{ row.state|lower }}">{{ row.state_label }}</span></td>
+                    <td><a href="{% url 'permits:upload' row.permit.pk %}" class="button button-sm{% if not row.record %} primary-green{% endif %}">{% if row.record %}Replace{% else %}Upload{% endif %}</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <p class="muted">No vendor documents are set up yet.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

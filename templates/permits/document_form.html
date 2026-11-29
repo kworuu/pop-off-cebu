@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ permit.name }} | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="window-card form-window wide">
+    <div class="window-header"><span>UPLOAD_DOCUMENT.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body">
+        <h2>{% if record %}Replace{% else %}Upload{% endif %} {{ permit.name }}</h2>
+        <p class="form-subtitle">Issued by {{ permit.issuing_office }}</p>
+
+        {% if record %}
+            <div class="notice">A file is already on record. Saving any change sends this document back to <strong>Awaiting verification</strong>.</div>
+        {% endif %}
+
+        <form method="post" enctype="multipart/form-data" class="event-form" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}
+            {% include "events/_field.html" with field=form.document %}
+            {% include "events/_field.html" with field=form.reference_no %}
+            {% include "events/_field.html" with field=form.issued_on %}
+            {% include "events/_field.html" with field=form.expires_on %}
+            <div class="form-actions">
+                <button type="submit" class="button primary-green">Save document</button>
+                <a href="{% url 'permits:my_documents' %}" class="button secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
