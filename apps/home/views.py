@@ -3,6 +3,7 @@ from django.urls import reverse
 
 from apps.events.constants import ORGANIZER_ROLE
 from apps.events.selectors import attach_going_counts, upcoming_published
+from apps.vendors.constants import VENDOR_ROLE
 
 LANES = [
     ("01", "ORGANIZER", "Organizer",
@@ -21,12 +22,15 @@ LANES = [
 
 
 def _lane_url(user, role):
-    """Where a lane button goes. Booth and gig pages arrive in later phases,
-    so vendors and performers land on the events list for now."""
+    """Where a lane button goes. Organizers and vendors land on their own
+    tools; everyone else (and performers, until the gig pages arrive in a
+    later phase) lands on the events list."""
     if not user.is_authenticated:
         return reverse("register:register")
     if role == "ORGANIZER" and user.role == ORGANIZER_ROLE:
         return reverse("events:create")
+    if role == "VENDOR" and user.role == VENDOR_ROLE:
+        return reverse("vendors:booth_directory")
     return reverse("events:list")
 
 
