@@ -10,9 +10,15 @@ downgrades an EventPermit, because an organizer may already have filed
 paperwork for a permit that a later edit made "unnecessary".
 """
 import logging
+from dataclasses import dataclass
 
-from .constants import PERMIT_SCOPE_EVENT
-from .models import EventPermit, PermitType
+from django.utils import timezone
+
+from .constants import (
+    GAP_EXPIRED, GAP_LABELS, GAP_MISSING, GAP_PENDING,
+    PERMIT_SCOPE_EVENT, PERMIT_SCOPE_VENDOR,
+)
+from .models import EventPermit, PermitType, VendorCompliance
 
 logger = logging.getLogger(__name__)
 
@@ -53,3 +59,60 @@ def generate_event_permits(event):
         if was_created:
             created.append(obj)
     return created
+
+
+# ---------------------------------------------------------------------------
+# Compliance engine, step 2: does a vendor hold what a booth tier requires?
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ComplianceGap:
+    """One required document a vendor cannot yet show for a booth tier."""
+
+    permit_type: PermitType
+    reason: str  # one of the GAP_* constants
+
+    @property
+    def label(self):
+        return GAP_LABELS[self.reason]
+
+
+def _gap_reason(record, event_day):
+    """Why `record` does not satisfy a requirement, or None if it does.
+
+    A document is good only if a file is attached, staff verified it, and it
+    is still valid on the last day of the event (so a card that expires the
+    day before the event is flagged now, not on the day).
+    """
+    if record is None or not record.document:
+        return GAP_MISSING
+    if record.status == VendorCompliance.Status.EXPIRED:
+        return GAP_EXPIRED
+    if record.expires_on and record.expires_on < event_day:
+        return GAP_EXPIRED
+    if record.status != VendorCompliance.Status.VERIFIED:
+        return GAP_PENDING
+    return None
+
+
+def vendor_compliance_gaps(vendor, tier):
+    """ComplianceGap list for `vendor` against `tier`, ordered by permit name.
+
+    Empty means the vendor is fully covered. Only vendor-scope permits count.
+    Uses two queries (required permits, the vendor's records) regardless of
+    how many permits the tier requires.
+    """
+    required = list(tier.required_permits.filter(scope=PERMIT_SCOPE_VENDOR))
+    if not required:
+        return []
+    records = {
+        record.permit_type_id: record
+        for record in VendorCompliance.objects.filter(vendor=vendor, permit_type__in=required)
+    }
+    event_day = timezone.localtime(tier.event.end_at).date()
+    gaps = []
+    for permit_type in required:
+        reason = _gap_reason(records.get(permit_type.pk), event_day)
+        if reason:
+            gaps.append(ComplianceGap(permit_type=permit_type, reason=reason))
+    return gaps
