@@ -2,6 +2,8 @@ from django.db.models import Count, Prefetch, Q, Subquery
 from django.utils import timezone
 
 from apps.events.constants import EVENT_PUBLISHED
+from apps.permits.constants import PERMIT_SCOPE_VENDOR
+from apps.permits.models import PermitType
 from apps.events.models import Event
 from .models import BoothApplication, BoothTier
 
@@ -33,11 +35,19 @@ def events_needing_vendors(organizer):
 
 
 def tiers_with_applications(event):
-    """Booth tiers of one event, each with its applications (oldest first) and an
-    `approved` count. Two queries in total, however many applications exist."""
+    """Booth tiers of one event, each with its applications (oldest first), an
+    `approved` count and its vendor-scope `vendor_requirements`. Three queries in
+    total, however many applications exist."""
     applications = BoothApplication.objects.select_related("vendor__profile").order_by("applied_at")
     return (
         BoothTier.objects.filter(event=event)
         .annotate(approved=Count("applications", filter=Q(applications__status="APPROVED")))
-        .prefetch_related(Prefetch("applications", queryset=applications))
+        .prefetch_related(
+            Prefetch("applications", queryset=applications),
+            Prefetch(
+                "required_permits",
+                queryset=PermitType.objects.filter(scope=PERMIT_SCOPE_VENDOR),
+                to_attr="vendor_requirements",
+            ),
+        )
     )

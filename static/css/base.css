@@ -64,10 +64,12 @@ a:hover {
 
 .nav {
     min-height: 64px;
+    padding: 8px 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 8px 16px;
 }
 
 .brand {
@@ -80,6 +82,8 @@ a:hover {
     align-items: center;
     gap: 8px;
     text-transform: uppercase;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .brand .badge-city {
@@ -97,15 +101,19 @@ a:hover {
 .nav-links {
     display: flex;
     align-items: center;
-    gap: 14px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px 6px;
+    margin-left: auto;
 }
 
 .nav-links a {
     color: var(--text-ink);
     text-decoration: none;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
-    padding: 6px 12px;
+    padding: 6px 6px;
+    white-space: nowrap;
     border-radius: 4px;
 }
 
@@ -319,6 +327,7 @@ a:hover {
     font-weight: 700;
     box-shadow: 1.5px 1.5px 0 var(--border-ink);
     text-transform: uppercase;
+    white-space: nowrap;
 }
 
 .role-badge.organizer { background: #fee2e2; color: var(--badge-organizer); }

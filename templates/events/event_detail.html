@@ -60,6 +60,7 @@
                         <strong>{{ t.name }}</strong>
                         <span class="help">{{ t.get_booth_category_display }} · {{ t.max_width_m }}×{{ t.max_depth_m }} m · {% if t.power_watts %}{{ t.power_watts }} W{% else %}no power{% endif %} · PHP {{ t.fee }}</span>
                         <span class="help">{{ t.remaining }} of {{ t.slots_total }} slots left</span>
+                        {% if t.required_permits.all %}<span class="help">Requires: {% for p in t.required_permits.all %}{{ p.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% endif %}
                         {% if can_apply_booth %}
                             {% if t.my_status and t.my_status != "WITHDRAWN" %}
                                 <span class="status-badge status-{{ t.my_status|lower }}">Applied: {{ t.my_status }}</span>

@@ -6,8 +6,11 @@ from django.utils import timezone
 from datetime import timedelta
 from apps.events.tests import EventTestBase, make_event
 from .models import BoothApplication, BoothTier
+from apps.permits.models import BoothTierRequirement, PermitType, VendorCompliance
+from apps.permits.services import attach_compliance_gaps
 from .forms import BoothApplicationForm
 from .selectors import events_needing_vendors, open_booth_tiers
+from .selectors import tiers_with_applications
 from .forms import ApplicationReviewForm, BoothApplicationForm
 
 User = get_user_model()
@@ -485,7 +488,7 @@ class EventApplicationsPageTests(ApplicationTestBase):
         for i in range(3):
             vendor = User.objects.create_user(f"v{i}", password="pw-12345-test", role="VENDOR")
             self.make_application(vendor=vendor)
-        with self.assertNumQueries(5):  # session, user, event, tiers, applications
+        with self.assertNumQueries(6):  # session, user, event, tiers, applications
             self.client.get(self.url)
 
     def test_event_page_links_to_applications_for_owner_only(self):
@@ -649,3 +652,129 @@ class ReviewApplicationTests(ApplicationTestBase):
         self.assertContains(response, self.review_url)
         self.assertNotContains(response, reverse("vendors:review", args=[withdrawn.pk]))
         self.assertContains(response, "Withdrawn by vendor")
+
+
+class ComplianceWarningTests(ApplicationTestBase):
+    def setUp(self):
+        super().setUp()
+        self.health = PermitType.objects.create(
+            code="HEALTH_W", name="Health card", issuing_office="City Health",
+            scope="VENDOR", trigger_rule="ALWAYS", description="",
+        )
+        BoothTierRequirement.objects.create(booth_tier=self.tier, permit_type=self.health)
+        self.page_url = reverse("vendors:event_applications", args=[self.event.slug])
+        self.detail_url = reverse("events:detail", args=[self.event.slug])
+
+    def verified_document(self, vendor=None, **overrides):
+        fields = dict(
+            vendor=vendor or self.vendor, permit_type=self.health, reference_no="HC-1",
+            document="permits/vendors/x.pdf", status="VERIFIED",
+            expires_on=timezone.localdate() + timedelta(days=365),
+        )
+        fields.update(overrides)
+        return VendorCompliance.objects.create(**fields)
+
+    def make_application(self, vendor=None, **overrides):
+        fields = dict(booth_tier=self.tier, vendor=vendor or self.vendor,
+                      product_description="Hand-poured soy candles")
+        fields.update(overrides)
+        return BoothApplication.objects.create(**fields)
+
+    def extra_vendor(self, name):
+        return User.objects.create_user(name, password="pw-12345-test", role="VENDOR")
+
+    # --- vendor's apply page
+    def test_apply_page_warns_about_missing_documents(self):
+        self.client.force_login(self.vendor)
+        response = self.client.get(self.apply_url)
+        self.assertContains(response, "asks for documents")
+        self.assertContains(response, "Health card: Not uploaded")
+        self.assertContains(response, reverse("permits:my_documents"))
+
+    def test_apply_page_has_no_warning_when_documents_are_verified(self):
+        self.verified_document()
+        self.client.force_login(self.vendor)
+        self.assertNotContains(self.client.get(self.apply_url), "asks for documents")
+
+    def test_apply_page_has_no_warning_when_tier_requires_nothing(self):
+        BoothTierRequirement.objects.all().delete()
+        self.client.force_login(self.vendor)
+        self.assertNotContains(self.client.get(self.apply_url), "asks for documents")
+
+    def test_missing_documents_do_not_block_applying(self):
+        self.client.force_login(self.vendor)
+        response = self.apply()
+        self.assertRedirects(response, self.list_url, fetch_redirect_response=False)
+        self.assertEqual(BoothApplication.objects.count(), 1)
+
+    # --- organizer's applications page
+    def test_organizer_sees_missing_documents(self):
+        self.make_application()
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.page_url)
+        self.assertContains(response, "Missing documents")
+        self.assertContains(response, "Health card: Not uploaded")
+        self.assertContains(response, "Requires: Health card")
+
+    def test_organizer_sees_documents_verified(self):
+        self.verified_document()
+        self.make_application()
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.page_url)
+        self.assertContains(response, "Documents verified")
+        self.assertNotContains(response, "Missing documents")
+
+    def test_pending_document_is_shown_as_awaiting_verification(self):
+        self.verified_document(status="PENDING")
+        self.make_application()
+        self.client.force_login(self.organizer)
+        self.assertContains(self.client.get(self.page_url), "Health card: Awaiting verification")
+
+    def test_no_compliance_note_for_withdrawn_or_rejected(self):
+        self.make_application(status="WITHDRAWN")
+        self.make_application(vendor=self.extra_vendor("ven2"), status="REJECTED")
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.page_url)
+        self.assertNotContains(response, "Missing documents")
+        self.assertNotContains(response, "Documents verified")
+
+    def test_no_compliance_note_when_tier_requires_nothing(self):
+        BoothTierRequirement.objects.all().delete()
+        self.make_application()
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.page_url)
+        self.assertNotContains(response, "Missing documents")
+        self.assertNotContains(response, "Documents verified")
+
+    def test_organizer_can_still_approve_with_missing_documents(self):
+        application = self.make_application()
+        self.client.force_login(self.organizer)
+        self.client.post(reverse("vendors:review", args=[application.pk]),
+                         {"decision": "APPROVED", "organizer_notes": ""})
+        application.refresh_from_db()
+        self.assertEqual(application.status, "APPROVED")
+
+    def test_attach_sets_gaps_per_application(self):
+        covered = self.make_application()
+        self.verified_document()
+        lacking = self.make_application(vendor=self.extra_vendor("ven2"))
+        tiers = list(tiers_with_applications(self.event))
+        attach_compliance_gaps(tiers, self.event)
+        by_pk = {a.pk: a for a in tiers[0].applications.all()}
+        self.assertEqual(by_pk[covered.pk].compliance_gaps, [])
+        self.assertEqual([g.permit_type for g in by_pk[lacking.pk].compliance_gaps], [self.health])
+
+    def test_query_count_stays_fixed_with_requirements_and_many_applications(self):
+        self.client.force_login(self.organizer)
+        for i in range(4):
+            vendor = self.extra_vendor(f"v{i}")
+            self.make_application(vendor=vendor)
+            if i % 2:
+                self.verified_document(vendor=vendor)
+        # session, user, event, tiers, applications, requirements, vendors' documents
+        with self.assertNumQueries(7):
+            self.client.get(self.page_url)
+
+    # --- event page
+    def test_event_page_lists_required_documents(self):
+        self.assertContains(self.client.get(self.detail_url), "Requires: Health card")
