@@ -10,7 +10,7 @@
     <div class="window-body scroll-x">
         {% if tiers %}
         <table class="table">
-            <thead><tr><th>Event</th><th>Date</th><th>Venue</th><th>District</th><th>Tier</th><th>Type</th><th>Fee</th>                    <td>{% if t.remaining > 0 %}{{ t.remaining }} of {{ t.slots_total }}{% else %}Full{% endif %}</td></tr></thead>
+            <thead><tr><th>Event</th><th>Date</th><th>Venue</th><th>District</th><th>Tier</th><th>Type</th><th>Fee</th><th>Slots left</th></tr></thead>
             <tbody>
             {% for t in tiers %}
                 <tr>
@@ -21,7 +21,7 @@
                     <td>{{ t.name }}</td>
                     <td>{{ t.get_booth_category_display }}</td>
                     <td>PHP {{ t.fee }}</td>
-                    <td>{{ t.slots_total }}</td>
+                    <td>{% if t.remaining > 0 %}{{ t.remaining }} of {{ t.slots_total }}{% else %}Full{% endif %}</td>
                 </tr>
             {% endfor %}
             </tbody>
