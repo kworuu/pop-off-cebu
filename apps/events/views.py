@@ -10,11 +10,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
-from django.db.models import F
 
 from apps.core.decorators import organizer_required
 from apps.vendors.constants import VENDOR_ROLE
 from apps.vendors.models import BoothApplication, BoothTier
+from apps.vendors.selectors import with_remaining_slots
 from apps.permits.models import EventPermit
 from apps.permits.services import generate_event_permits
 
@@ -114,9 +114,7 @@ def event_detail(request, slug):
 
     now = timezone.now()
     booth_tiers = list(
-        BoothTier.objects.filter(event=event)
-        .annotate(approved=Count("applications", filter=Q(applications__status="APPROVED")))
-        .annotate(remaining=F("slots_total") - F("approved"))
+        with_remaining_slots(BoothTier.objects.filter(event=event))
         .prefetch_related("required_permits")
     )
     my_statuses = {}

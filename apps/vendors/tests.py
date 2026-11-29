@@ -778,3 +778,53 @@ class ComplianceWarningTests(ApplicationTestBase):
     # --- event page
     def test_event_page_lists_required_documents(self):
         self.assertContains(self.client.get(self.detail_url), "Requires: Health card")
+
+
+class RemainingSlotsTests(EventTestBase):
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.tier = make_tier(self.event, slots_total=2)
+        self.directory_url = reverse("vendors:booth_directory")
+
+    def apply_as(self, name, status):
+        vendor = User.objects.create_user(name, password="pw-12345-test", role="VENDOR")
+        return BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=vendor,
+            product_description="Hand-poured soy candles", status=status,
+        )
+
+    def directory_row(self):
+        return list(self.client.get(self.directory_url).context["tiers"])[0]
+
+    def test_only_approved_applications_use_a_slot(self):
+        for i, status in enumerate(("APPROVED", "PENDING", "WAITLISTED", "REJECTED", "WITHDRAWN")):
+            self.apply_as(f"v{i}", status)
+        row = self.directory_row()
+        self.assertEqual(row.approved, 1)
+        self.assertEqual(row.remaining, 1)
+
+    def test_directory_shows_remaining_of_total(self):
+        self.apply_as("v1", "APPROVED")
+        self.assertContains(self.client.get(self.directory_url), "1 of 2")
+
+    def test_full_tier_shows_full(self):
+        self.apply_as("v1", "APPROVED")
+        self.apply_as("v2", "APPROVED")
+        response = self.client.get(self.directory_url)
+        self.assertContains(response, "Full")
+        self.assertNotContains(response, "0 of 2")
+
+    def test_tier_with_no_applications_shows_all_slots(self):
+        self.assertContains(self.client.get(self.directory_url), "2 of 2")
+
+    def test_directory_is_still_a_single_query(self):
+        self.apply_as("v1", "APPROVED")
+        with self.assertNumQueries(1):
+            rows = list(open_booth_tiers())
+            self.assertEqual(rows[0].remaining, 1)
+            self.assertEqual(rows[0].event.venue.district.name, "Cebu City")
+
+    def test_event_page_and_directory_agree(self):
+        self.apply_as("v1", "APPROVED")
+        detail = self.client.get(reverse("events:detail", args=[self.event.slug]))
+        self.assertEqual(detail.context["booth_tiers"][0].remaining, self.directory_row().remaining)
