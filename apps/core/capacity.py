@@ -11,6 +11,7 @@ but not the locking under real concurrent load.
 from dataclasses import dataclass
 
 from django.db import transaction
+from django.db.models import Count, F, Q
 from django.utils import timezone
 
 APPROVED = "APPROVED"
@@ -20,6 +21,16 @@ WITHDRAWN = "WITHDRAWN"
 REVIEWED = "reviewed"
 APPLICANT_WITHDREW = "applicant_withdrew"
 FULL = "full"
+
+
+def with_remaining_slots(parents):
+    """Annotate booth tiers or gig roles with `approved` (approved applications)
+    and `remaining` (slots left). Pending, waitlisted, rejected and withdrawn
+    applications never use a slot. This is the one place that rule is written
+    down. Works on any model with `slots_total` and an `applications` relation."""
+    return parents.annotate(
+        approved=Count("applications", filter=Q(applications__status=APPROVED)),
+    ).annotate(remaining=F("slots_total") - F("approved"))
 
 
 @dataclass(frozen=True)

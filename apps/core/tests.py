@@ -9,9 +9,10 @@ from apps.gigs.models import GigApplication, GigRole
 from apps.vendors.models import BoothApplication, BoothTier
 
 from .capacity import (
-    APPLICANT_WITHDREW, FULL, REVIEWED, review_with_capacity, withdraw_with_lock,
+    APPLICANT_WITHDREW, FULL, REVIEWED, review_with_capacity, with_remaining_slots,
+    withdraw_with_lock,
 )
-from .decorators import organizer_required, vendor_required
+from .decorators import organizer_required, performer_required, vendor_required
 
 User = get_user_model()
 
@@ -185,3 +186,47 @@ class CapacityHelperTests(EventTestBase):
         self.assertFalse(withdraw_with_lock(application, ACTIVE))
         GigApplication.objects.filter(pk=application.pk).update(status="PENDING")
         self.assertTrue(withdraw_with_lock(application, ACTIVE))
+
+
+@performer_required
+def performer_only(request):
+    return HttpResponse("ok")
+
+
+class PerformerDecoratorTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        cls.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+
+    def test_performer_passes(self):
+        self.assertEqual(performer_only(_request(self.performer)).status_code, 200)
+
+    def test_other_roles_are_redirected_with_message(self):
+        request = _request(self.vendor)
+        response = performer_only(request)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual([str(m) for m in request._messages], ["Only performers can do that."])
+
+    def test_anonymous_goes_to_login_first(self):
+        self.assertEqual(performer_only(_request(AnonymousUser())).status_code, 302)
+
+
+class RemainingSlotsOnGigsTests(EventTestBase):
+    def test_only_approved_gig_applications_use_a_slot(self):
+        event = make_event(self.organizer, self.venue)
+        role = GigRole.objects.create(
+            event=event, title="Acoustic set", role_type="ENTERTAINMENT", slots_total=3,
+        )
+        for i, status in enumerate(("APPROVED", "PENDING", "WAITLISTED", "REJECTED", "WITHDRAWN")):
+            performer = User.objects.create_user(f"p{i}", password="pw-12345-test", role="PERFORMER")
+            GigApplication.objects.create(gig_role=role, applicant=performer, status=status)
+        row = with_remaining_slots(GigRole.objects.filter(pk=role.pk)).get()
+        self.assertEqual(row.approved, 1)
+        self.assertEqual(row.remaining, 2)
+
+    def test_role_with_no_applications_has_all_slots(self):
+        event = make_event(self.organizer, self.venue)
+        GigRole.objects.create(event=event, title="Photographer", role_type="MEDIA", slots_total=2)
+        row = with_remaining_slots(GigRole.objects.all()).get()
+        self.assertEqual((row.approved, row.remaining), (0, 2))
