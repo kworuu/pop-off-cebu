@@ -28,6 +28,9 @@
                         <a href="{% url 'vendors:my_applications' %}">My applications</a>
                         <a href="{% url 'permits:my_documents' %}">My documents</a>
                     {% endif %}
+                    {% if user.role == 'PERFORMER' %}
+                        <a href="{% url 'gigs:my_applications' %}">My gigs</a>
+                    {% endif %}
                     <a href="{% url 'profiles:profile' %}">Profile</a>
                     <a href="{% url 'user_settings:settings' %}">Settings</a>
                     <span class="role-badge {{ user.role|lower }}">{{ user.get_role_display }}</span>

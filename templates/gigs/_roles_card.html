@@ -7,6 +7,14 @@
                 <span class="help">{{ r.get_role_type_display }} · {% if r.pay_amount %}PHP {{ r.pay_amount }}{% else %}Pay to be agreed{% endif %}{% if r.call_time %} · Call time {{ r.call_time|date:"M j, g:i A" }}{% endif %}</span>
                 <span class="help">{% if r.remaining > 0 %}{{ r.remaining }} of {{ r.slots_total }} slots left{% else %}Full{% endif %} · {% if r.accepting %}Open for applications{% if r.apply_by %} until {{ r.apply_by|date:"M j" }}{% endif %}{% else %}Applications closed{% endif %}</span>
                 {% if r.description %}<p>{{ r.description|linebreaksbr }}</p>{% endif %}
+                {% if can_apply_gig %}
+                    {% if r.my_status and r.my_status != "WITHDRAWN" %}
+                        <span class="status-badge status-{{ r.my_status|lower }}">Applied: {{ r.my_status }}</span>
+                        <a href="{% url 'gigs:my_applications' %}">View</a>
+                    {% elif r.accepting %}
+                        <a href="{% url 'gigs:apply' r.pk %}" class="button primary-green button-sm">{% if r.my_status %}Re-apply{% else %}Apply{% endif %}</a>
+                    {% endif %}
+                {% endif %}
                 {% if is_owner %}
                     <a href="{% url 'gigs:role_edit' r.pk %}">Edit</a>
                     <form method="post" action="{% url 'gigs:role_delete' r.pk %}" class="nav-logout-form">{% csrf_token %}<button type="submit" class="button secondary button-sm">Delete</button></form>

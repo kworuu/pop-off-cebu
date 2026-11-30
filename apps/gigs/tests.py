@@ -1,7 +1,9 @@
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import SimpleTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -747,3 +749,173 @@ class MyGigApplicationsTests(PerformerTestBase):
             GigApplication.objects.create(gig_role=role, applicant=self.performer)
         with self.assertNumQueries(3):  # session, user, applications
             self.client.get(self.list_url)
+
+
+class GigApplyButtonTests(PerformerTestBase):
+    """Apply, Re-apply and the "Applied" badge on the GIGS card of the event page."""
+
+    def setUp(self):
+        super().setUp()
+        self.my_gigs_url = reverse("gigs:my_applications")
+
+    def page(self, user=None):
+        if user is not None:
+            self.client.force_login(user)
+        return self.client.get(self.detail_url)
+
+    def test_performer_sees_apply_on_an_accepting_role(self):
+        response = self.page(self.performer)
+        self.assertContains(response, self.apply_url)
+        self.assertContains(response, ">Apply<")
+        self.assertNotContains(response, "Re-apply")
+
+    def test_no_apply_on_a_role_the_organizer_closed(self):
+        self.role.is_open = False
+        self.role.save()
+        response = self.page(self.performer)
+        self.assertNotContains(response, self.apply_url)
+        self.assertContains(response, "Applications closed")
+
+    def test_no_apply_after_the_deadline(self):
+        self.role.apply_by = timezone.localdate() - timedelta(days=1)
+        self.role.save()
+        self.assertNotContains(self.page(self.performer), self.apply_url)
+
+    def test_apply_on_the_deadline_day_is_still_offered(self):
+        self.role.apply_by = timezone.localdate()
+        self.role.save()
+        self.assertContains(self.page(self.performer), self.apply_url)
+
+    def test_no_apply_on_an_ended_event(self):
+        past = timezone.now() - timedelta(days=2)
+        old = make_event(self.organizer, self.venue, title="Old", slug="old",
+                         start_at=past, end_at=past + timedelta(hours=3))
+        role = GigRole.objects.create(event=old, title="Old gig", role_type="MEDIA", slots_total=1)
+        self.client.force_login(self.performer)
+        response = self.client.get(reverse("events:detail", args=[old.slug]))
+        self.assertNotContains(response, reverse("gigs:apply", args=[role.pk]))
+
+    def test_applied_role_shows_a_badge_instead_of_the_button(self):
+        self.make_application()
+        response = self.page(self.performer)
+        self.assertContains(response, "Applied: PENDING")
+        self.assertContains(response, self.my_gigs_url)
+        self.assertNotContains(response, self.apply_url)
+
+    def test_each_active_status_is_shown_in_its_own_badge(self):
+        application = self.make_application()
+        for status in ("APPROVED", "WAITLISTED", "REJECTED"):
+            with self.subTest(status=status):
+                application.status = status
+                application.save()
+                response = self.page(self.performer)
+                self.assertContains(response, f"Applied: {status}")
+                self.assertContains(response, f"status-{status.lower()}")
+                self.assertNotContains(response, self.apply_url)
+
+    def test_withdrawn_application_offers_reapply(self):
+        self.make_application(status=APPLICATION_WITHDRAWN)
+        response = self.page(self.performer)
+        self.assertContains(response, "Re-apply")
+        self.assertContains(response, self.apply_url)
+        self.assertNotContains(response, "Applied: WITHDRAWN")
+
+    def test_withdrawn_application_on_a_closed_role_offers_nothing(self):
+        self.make_application(status=APPLICATION_WITHDRAWN)
+        self.role.is_open = False
+        self.role.save()
+        response = self.page(self.performer)
+        self.assertNotContains(response, "Re-apply")
+        self.assertNotContains(response, self.apply_url)
+
+    def test_another_performers_application_does_not_hide_my_button(self):
+        self.make_application(performer=self.other_performer())
+        response = self.page(self.performer)
+        self.assertContains(response, self.apply_url)
+        self.assertNotContains(response, "Applied: PENDING")
+
+    def test_only_performers_see_apply_controls(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.assertNotContains(self.client.get(self.detail_url), self.apply_url)  # anonymous
+        for name, user in (("organizer", self.organizer), ("attendee", self.attendee), ("vendor", vendor)):
+            with self.subTest(role=name):
+                self.assertNotContains(self.page(user), self.apply_url)
+
+    def test_my_gigs_link_in_the_navbar_is_performer_only(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        home = reverse("home:home")
+        self.assertNotContains(self.client.get(home), self.my_gigs_url)  # anonymous
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(home), ">My gigs<")
+        for name, user in (("organizer", self.organizer), ("attendee", self.attendee), ("vendor", vendor)):
+            with self.subTest(role=name):
+                self.client.force_login(user)
+                self.assertNotContains(self.client.get(home), self.my_gigs_url)
+
+    def test_more_roles_do_not_add_queries(self):
+        """The performer's statuses are loaded in one query, not one per role."""
+        self.client.force_login(self.performer)
+        self.client.get(self.detail_url)  # warm up caches that are not per-request
+        with CaptureQueriesContext(connection) as one_role:
+            self.client.get(self.detail_url)
+        for n in range(4):
+            role = GigRole.objects.create(
+                event=self.event, title=f"Extra {n}", role_type="OPERATIONS", slots_total=2,
+            )
+            self.make_application(gig_role=role)
+        with CaptureQueriesContext(connection) as five_roles:
+            self.client.get(self.detail_url)
+        self.assertEqual(len(five_roles), len(one_role))
+
+
+class PerformerGuardMatrixTests(EventTestBase):
+    """Every performer-only gigs URL against every role."""
+
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.role = GigRole.objects.create(
+            event=self.event, title="Acoustic set", role_type="ENTERTAINMENT", slots_total=2,
+        )
+        self.performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        self.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.application = GigApplication.objects.create(gig_role=self.role, applicant=self.performer)
+        self.wrong_roles = {"ORGANIZER": self.organizer, "VENDOR": self.vendor, "ATTENDEE": self.attendee}
+        self.events_list = reverse("events:list")
+
+    def endpoints(self):
+        """(name, method, url). Withdraw is last because it changes the application."""
+        return [
+            ("apply", "get", reverse("gigs:apply", args=[self.role.pk])),
+            ("my_applications", "get", reverse("gigs:my_applications")),
+            ("withdraw", "post", reverse("gigs:withdraw", args=[self.application.pk])),
+        ]
+
+    def test_anonymous_is_sent_to_login(self):
+        for name, method, url in self.endpoints():
+            with self.subTest(endpoint=name):
+                response = getattr(self.client, method)(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response.url.startswith(reverse("login:login")))
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, APPLICATION_PENDING)
+
+    def test_wrong_roles_are_bounced_and_change_nothing(self):
+        for name, method, url in self.endpoints():
+            for role, user in self.wrong_roles.items():
+                with self.subTest(endpoint=name, role=role):
+                    self.client.force_login(user)
+                    response = getattr(self.client, method)(url)
+                    self.assertEqual(response.status_code, 302)
+                    self.assertEqual(response.url, self.events_list)
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, APPLICATION_PENDING)
+        self.assertEqual(GigApplication.objects.count(), 1)
+
+    def test_the_performer_is_not_bounced(self):
+        self.client.force_login(self.performer)
+        for name, method, url in self.endpoints():
+            with self.subTest(endpoint=name):
+                response = getattr(self.client, method)(url)
+                self.assertIn(response.status_code, (200, 302))
+                if response.status_code == 302:
+                    self.assertNotEqual(response.url, self.events_list)

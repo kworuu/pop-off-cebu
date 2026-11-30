@@ -13,7 +13,8 @@ from django.views.decorators.http import require_POST
 
 from apps.core.capacity import with_remaining_slots
 from apps.core.decorators import organizer_required
-from apps.gigs.models import GigRole
+from apps.gigs.constants import PERFORMER_ROLE
+from apps.gigs.models import GigApplication, GigRole
 from apps.gigs.rules import is_accepting_applications
 from apps.vendors.constants import VENDOR_ROLE
 from apps.vendors.models import BoothApplication, BoothTier
@@ -129,8 +130,15 @@ def event_detail(request, slug):
         tier.my_status = my_statuses.get(tier.pk)
     gig_roles = list(with_remaining_slots(GigRole.objects.filter(event=event)).order_by("title"))
     today = timezone.localdate()
+    my_gig_statuses = {}
+    if user.is_authenticated and user.role == PERFORMER_ROLE:
+        my_gig_statuses = dict(
+            GigApplication.objects.filter(applicant=user, gig_role__event=event)
+            .values_list("gig_role_id", "status")
+        )
     for role in gig_roles:
         role.accepting = is_accepting_applications(role, today)
+        role.my_status = my_gig_statuses.get(role.pk)
     going = RSVP.objects.filter(event=event, status=RSVP_GOING).aggregate(t=Sum("party_size"))["t"] or 0
     interested = RSVP.objects.filter(event=event, status=RSVP_INTERESTED).count()
     context = {
@@ -150,6 +158,10 @@ def event_detail(request, slug):
         "gig_roles": gig_roles,
         "can_apply_booth": (
             user.is_authenticated and user.role == VENDOR_ROLE
+            and event.status == EVENT_PUBLISHED and event.end_at >= now
+        ),
+        "can_apply_gig": (
+            user.is_authenticated and user.role == PERFORMER_ROLE
             and event.status == EVENT_PUBLISHED and event.end_at >= now
         ),
     }
