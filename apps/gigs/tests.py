@@ -5,8 +5,13 @@ from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.core.capacity import FULL, REVIEWED, review_with_capacity
 from apps.events.tests import EventTestBase, make_event
 
+from .constants import (
+    ACTIVE_APPLICATION_STATUSES, APPLICATION_APPROVED, APPLICATION_PENDING,
+    APPLICATION_REJECTED, APPLICATION_WAITLISTED, APPLICATION_WITHDRAWN,
+)
 from .forms import GigRoleForm
 from .models import GigApplication, GigRole
 from .rules import is_accepting_applications
@@ -380,3 +385,68 @@ class GigsAdminTests(EventTestBase):
         filtered = self.client.get(url, {"status__exact": "WAITLISTED"})
         self.assertContains(filtered, "kiko")
         self.assertNotContains(filtered, "ana -&gt;")
+
+
+class GigApplicationModelTests(EventTestBase):
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.role = GigRole.objects.create(
+            event=self.event, title="Acoustic set", role_type="ENTERTAINMENT", slots_total=1,
+        )
+
+    def application(self, name, **overrides):
+        performer = User.objects.create_user(name, password="pw-12345-test", role="PERFORMER")
+        fields = dict(gig_role=self.role, applicant=performer)
+        fields.update(overrides)
+        return GigApplication.objects.create(**fields)
+
+    def test_waitlisted_is_a_valid_status(self):
+        application = self.application("p1", status="WAITLISTED")
+        application.full_clean()  # raises ValidationError if the choice is missing
+
+    def test_organizer_notes_default_to_blank(self):
+        self.assertEqual(self.application("p1").organizer_notes, "")
+
+    def test_status_constants_match_the_model_choices(self):
+        constants = {
+            APPLICATION_PENDING, APPLICATION_APPROVED, APPLICATION_WAITLISTED,
+            APPLICATION_REJECTED, APPLICATION_WITHDRAWN,
+        }
+        self.assertEqual(constants, set(GigApplication.Status.values))
+
+    def test_active_statuses_are_the_live_ones_only(self):
+        self.assertEqual(
+            set(ACTIVE_APPLICATION_STATUSES),
+            {APPLICATION_PENDING, APPLICATION_APPROVED, APPLICATION_WAITLISTED},
+        )
+
+    def test_shared_review_stores_notes_on_gig_applications(self):
+        application = self.application("p1")
+        outcome = review_with_capacity(
+            application, parent_field="gig_role", decision="APPROVED", notes="Bring your own mic",
+        )
+        self.assertEqual(outcome.result, REVIEWED)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "APPROVED")
+        self.assertEqual(application.organizer_notes, "Bring your own mic")
+        self.assertIsNotNone(application.reviewed_at)
+
+    def test_waitlisting_a_gig_application_when_the_role_is_full(self):
+        self.application("p1", status="APPROVED")
+        second = self.application("p2")
+        full = review_with_capacity(second, parent_field="gig_role", decision="APPROVED", notes="x")
+        self.assertEqual(full.result, FULL)
+        waitlisted = review_with_capacity(
+            second, parent_field="gig_role", decision="WAITLISTED", notes="You are next in line",
+        )
+        self.assertEqual(waitlisted.result, REVIEWED)
+        second.refresh_from_db()
+        self.assertEqual(second.status, "WAITLISTED")
+        self.assertEqual(second.organizer_notes, "You are next in line")
+
+    def test_notes_none_leaves_gig_notes_alone(self):
+        application = self.application("p1", organizer_notes="keep me")
+        review_with_capacity(application, parent_field="gig_role", decision="REJECTED")
+        application.refresh_from_db()
+        self.assertEqual(application.status, "REJECTED")
+        self.assertEqual(application.organizer_notes, "keep me")

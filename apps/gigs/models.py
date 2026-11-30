@@ -47,6 +47,7 @@ class GigApplication(models.Model):
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
         APPROVED = "APPROVED", "Approved"
+        WAITLISTED = "WAITLISTED", "Waitlisted"
         REJECTED = "REJECTED", "Rejected"
         WITHDRAWN = "WITHDRAWN", "Withdrawn"
 
@@ -65,6 +66,7 @@ class GigApplication(models.Model):
     status = models.CharField(
         max_length=12, choices=Status.choices, default=Status.PENDING
     )
+    organizer_notes = models.TextField(blank=True, default="")
     applied_at = models.DateTimeField(auto_now_add=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
 
