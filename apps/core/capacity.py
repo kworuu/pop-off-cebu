@@ -15,6 +15,8 @@ from django.db.models import Count, F, Q
 from django.utils import timezone
 
 APPROVED = "APPROVED"
+WAITLISTED = "WAITLISTED"
+REJECTED = "REJECTED"
 WITHDRAWN = "WITHDRAWN"
 
 # What happened to a review request.

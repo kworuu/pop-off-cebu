@@ -1,3 +1,16 @@
 """String values shared by the gigs slice (views, forms, tests)."""
 
 PERFORMER_ROLE = "PERFORMER"
+
+APPLICATION_PENDING = "PENDING"
+APPLICATION_APPROVED = "APPROVED"
+APPLICATION_WAITLISTED = "WAITLISTED"
+APPLICATION_REJECTED = "REJECTED"
+APPLICATION_WITHDRAWN = "WITHDRAWN"
+
+# Statuses that still count as a live application (withdrawable, block a duplicate).
+ACTIVE_APPLICATION_STATUSES = (
+    APPLICATION_PENDING,
+    APPLICATION_APPROVED,
+    APPLICATION_WAITLISTED,
+)

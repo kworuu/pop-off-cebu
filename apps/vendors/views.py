@@ -10,6 +10,7 @@ from apps.core.capacity import (
     APPLICANT_WITHDREW, FULL, review_with_capacity, withdraw_with_lock,
 )
 from apps.core.decorators import organizer_required, vendor_required
+from apps.core.forms import ApplicationReviewForm
 from .forms import BoothTierForm
 from .models import BoothTier
 from .selectors import events_needing_vendors, open_booth_tiers, tiers_with_applications
@@ -17,7 +18,7 @@ from apps.events.constants import EVENT_PUBLISHED  # extend your existing events
 from .constants import (
     ACTIVE_APPLICATION_STATUSES, APPLICATION_PENDING, APPLICATION_WITHDRAWN,
 )
-from .forms import ApplicationReviewForm, BoothApplicationForm, BoothTierForm  # extend your existing .forms import line
+from .forms import BoothApplicationForm, BoothTierForm
 from .models import BoothApplication     # extend your existing .models import line
 
 @organizer_required
@@ -96,6 +97,7 @@ def apply_to_tier(request, pk):
             application.vendor = request.user
             application.status = APPLICATION_PENDING
             application.reviewed_at = None
+            application.organizer_notes = ""  
             application.save()
             messages.success(request, "Application submitted.")
             return redirect("vendors:my_applications")

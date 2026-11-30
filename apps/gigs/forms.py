@@ -4,7 +4,7 @@ from django.utils import timezone
 from apps.core.capacity import APPROVED
 from apps.events.forms import DT_FORMAT
 
-from .models import GigRole
+from .models import GigApplication, GigRole
 
 
 class GigRoleForm(forms.ModelForm):
@@ -78,3 +78,24 @@ class GigRoleForm(forms.ModelForm):
                 # still edit a role whose old deadline has already passed.
                 self.add_error("apply_by", "The application deadline can't be in the past.")
         return cleaned
+
+
+class GigApplicationForm(forms.ModelForm):
+    """A performer's application. Stage name and portfolio link are read from
+    the performer's profile, never retyped per application."""
+
+    class Meta:
+        model = GigApplication
+        fields = ("rate_amount", "cover_note")
+        labels = {"rate_amount": "Your rate (PHP)", "cover_note": "Cover note"}
+        help_texts = {
+            "rate_amount": "Leave blank to accept the pay listed for this role.",
+            "cover_note": "Tell the organizer why you are a good fit.",
+        }
+        widgets = {"cover_note": forms.Textarea(attrs={"rows": 5})}
+
+    def clean_rate_amount(self):
+        rate = self.cleaned_data.get("rate_amount")
+        if rate is not None and rate < 0:
+            raise forms.ValidationError("Your rate can't be negative.")
+        return rate

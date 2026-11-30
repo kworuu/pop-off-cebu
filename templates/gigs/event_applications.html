@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Gig applications | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">Gig applications</h1>
+    <a href="{% url 'events:detail' event.slug %}" class="button secondary">Back to {{ event.title }}</a>
+</div>
+
+{% for role in roles %}
+<div class="window-card">
+    <div class="window-header"><span>{{ role.title|upper }}</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        <p class="meta-line"><strong>{{ role.approved }}</strong> approved of {{ role.slots_total }} slot{{ role.slots_total|pluralize }} / {% if role.pay_amount %}PHP {{ role.pay_amount }}{% else %}Pay to be agreed{% endif %}</p>
+        {% with applications=role.applications.all %}
+        {% if applications %}
+        <table class="table">
+            <thead>
+                <tr><th>Performer</th><th>Rate</th><th>Cover note</th><th>Portfolio</th><th>Applied</th><th>Status</th><th>Review</th></tr>
+            </thead>
+            <tbody>
+                {% for a in applications %}
+                <tr>
+                    <td>
+                        <strong>{{ a.applicant.profile.business_or_stage_name|default:"(no stage name)" }}</strong><br>
+                        <span class="help">{{ a.applicant.username }} / {{ a.applicant.profile.district.name }}</span>
+                    </td>
+                    <td>{% if a.rate_amount is not None %}PHP {{ a.rate_amount }}{% elif role.pay_amount %}PHP {{ role.pay_amount }} (listed){% else %}<span class="muted">To be agreed</span>{% endif %}</td>
+                    <td>{% if a.cover_note %}{{ a.cover_note|linebreaksbr }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{% if a.applicant.profile.portfolio_url %}<a href="{{ a.applicant.profile.portfolio_url }}" target="_blank" rel="noopener noreferrer">Portfolio</a>{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{{ a.applied_at|date:"M j, Y g:i A" }}</td>
+                    <td><span class="status-badge status-{{ a.status|lower }}">{{ a.get_status_display }}</span></td>
+                    <td>
+                        {% if a.status == "WITHDRAWN" %}
+                            <span class="muted">Withdrawn by performer</span>
+                        {% else %}
+                            <form method="post" action="{% url 'gigs:review' a.pk %}" class="review-form">
+                                {% csrf_token %}
+                                <input type="text" name="organizer_notes" value="{{ a.organizer_notes }}" maxlength="500" placeholder="Note to performer (optional)" aria-label="Note to performer">
+                                <div class="review-actions">
+                                    <button type="submit" name="decision" value="APPROVED" class="button primary-green button-sm"{% if a.status == "APPROVED" %} disabled{% endif %}>Approve</button>
+                                    <button type="submit" name="decision" value="WAITLISTED" class="button button-sm"{% if a.status == "WAITLISTED" %} disabled{% endif %}>Waitlist</button>
+                                    <button type="submit" name="decision" value="REJECTED" class="button secondary button-sm"{% if a.status == "REJECTED" %} disabled{% endif %}>Reject</button>
+                                </div>
+                            </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <p class="muted">No applications for this role yet.</p>
+        {% endif %}
+        {% endwith %}
+    </div>
+</div>
+{% empty %}
+<div class="window-card">
+    <div class="window-body empty-state">
+        <h2>No gig roles yet</h2>
+        <p>Add a gig role to your event so performers can apply.</p>
+        <a href="{% url 'gigs:role_create' event.slug %}" class="button primary-green">Add gig role</a>
+    </div>
+</div>
+{% endfor %}
+{% endblock %}

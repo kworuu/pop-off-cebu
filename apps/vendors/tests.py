@@ -12,7 +12,8 @@ from apps.permits.services import attach_compliance_gaps
 from .forms import BoothApplicationForm
 from .selectors import events_needing_vendors, open_booth_tiers
 from .selectors import tiers_with_applications
-from .forms import ApplicationReviewForm, BoothApplicationForm, BoothTierForm
+from apps.core.forms import ApplicationReviewForm
+from .forms import BoothApplicationForm, BoothTierForm
 
 User = get_user_model()
 
@@ -995,3 +996,19 @@ class VendorsAdminTests(EventTestBase):
                                    {"status__exact": "WAITLISTED"})
         self.assertContains(response, "kiko")
         self.assertNotContains(response, "ana -&gt;")
+
+
+
+
+class BoothReapplyNotesTests(ApplicationTestBase):
+    def test_reapplying_after_withdrawing_clears_the_old_organizer_note(self):
+        BoothApplication.objects.create(
+            booth_tier=self.tier, vendor=self.vendor, product_description="Hand-poured soy candles",
+            status="WITHDRAWN", organizer_notes="Old note", reviewed_at=timezone.now(),
+        )
+        self.client.force_login(self.vendor)
+        self.apply("A brand new product range")
+        application = BoothApplication.objects.get()
+        self.assertEqual(application.status, "PENDING")
+        self.assertEqual(application.organizer_notes, "")
+        self.assertIsNone(application.reviewed_at)

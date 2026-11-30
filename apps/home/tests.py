@@ -65,3 +65,23 @@ class LaneRoutingTests(EventTestBase):
 
     def test_vendor_lane_for_anonymous_still_points_to_registration(self):
         self.assertEqual(self.lane_urls()["Vendor"], reverse("register:register"))
+
+    def test_performer_lane_goes_to_the_gig_directory_for_performers(self):
+        performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        self.client.force_login(performer)
+        self.assertEqual(self.lane_urls()["Performer"], reverse("gigs:role_directory"))
+
+    def test_performer_lane_goes_to_events_for_other_roles(self):
+        for user in (self.attendee, self.organizer):
+            self.client.force_login(user)
+            self.assertEqual(self.lane_urls()["Performer"], reverse("events:list"))
+
+    def test_performers_other_lanes_still_go_to_events(self):
+        performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        self.client.force_login(performer)
+        urls = self.lane_urls()
+        for title in ("Organizer", "Vendor", "Attendee"):
+            self.assertEqual(urls[title], reverse("events:list"))
+
+    def test_performer_lane_for_anonymous_points_to_registration(self):
+        self.assertEqual(self.lane_urls()["Performer"], reverse("register:register"))

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Gig Directory | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head"><h1 class="page-title">Open gigs in Metro Cebu</h1></div>
+<div class="window-card">
+    <div class="window-header"><span>GIG_DIRECTORY.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if roles %}
+        <table class="table">
+            <thead><tr><th>Event</th><th>Date</th><th>District</th><th>Role</th><th>Type</th><th>Pay</th><th>Apply by</th><th>Slots left</th></tr></thead>
+            <tbody>
+            {% for r in roles %}
+                <tr>
+                    <td><a href="{% url 'events:detail' r.event.slug %}">{{ r.event.title }}</a><br><span class="help">{{ r.event.venue.name }}</span></td>
+                    <td>{{ r.event.start_at|date:"M j, Y" }}</td>
+                    <td>{{ r.event.venue.district.name }}</td>
+                    <td>{{ r.title }}</td>
+                    <td>{{ r.get_role_type_display }}</td>
+                    <td>{% if r.pay_amount %}PHP {{ r.pay_amount }}{% else %}To be agreed{% endif %}</td>
+                    <td>{% if r.apply_by %}{{ r.apply_by|date:"M j" }}{% else %}<span class="muted">Open</span>{% endif %}</td>
+                    <td>{% if r.remaining > 0 %}{{ r.remaining }} of {{ r.slots_total }}{% else %}Full{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <p class="muted">No gigs are open right now.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
