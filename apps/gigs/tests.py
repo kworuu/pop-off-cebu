@@ -17,6 +17,7 @@ from .constants import (
 from .forms import GigApplicationForm, GigRoleForm
 from .models import GigApplication, GigRole
 from .rules import is_accepting_applications
+from .selectors import open_gig_roles
 
 User = get_user_model()
 
@@ -1159,3 +1160,99 @@ class ReviewGigApplicationTests(PerformerTestBase):
         self.assertContains(self.client.get(self.detail_url), "Full")
         self.review("REJECTED")
         self.assertContains(self.client.get(self.detail_url), "1 of 1 slots left")
+
+
+class GigDirectoryTests(EventTestBase):
+    """The public gig directory at /gigs/ (a JOIN across role, event, venue and district)."""
+
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.url = reverse("gigs:role_directory")
+
+    def make_role(self, event=None, **overrides):
+        fields = dict(event=event or self.event, title="Acoustic set", role_type="ENTERTAINMENT", slots_total=2)
+        fields.update(overrides)
+        return GigRole.objects.create(**fields)
+
+    def test_anonymous_can_open_it_and_sees_an_open_role(self):
+        self.make_role(pay_amount=1500)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Acoustic set")
+        self.assertContains(response, "PHP 1500")
+        self.assertContains(response, "Cebu City")
+        self.assertContains(response, reverse("events:detail", args=[self.event.slug]))
+
+    def test_empty_state(self):
+        self.assertContains(self.client.get(self.url), "No gigs are open right now")
+
+    def test_pay_to_be_agreed_and_open_ended_deadline(self):
+        self.make_role()
+        response = self.client.get(self.url)
+        self.assertContains(response, "To be agreed")
+        self.assertContains(response, "Open")
+
+    def test_closed_roles_are_hidden(self):
+        self.make_role(is_open=False)
+        self.assertContains(self.client.get(self.url), "No gigs are open right now")
+
+    def test_passed_deadline_is_hidden_but_deadline_day_is_shown(self):
+        self.make_role(title="Late one", apply_by=timezone.localdate() - timedelta(days=1))
+        self.make_role(title="Last day", apply_by=timezone.localdate())
+        response = self.client.get(self.url)
+        self.assertNotContains(response, "Late one")
+        self.assertContains(response, "Last day")
+
+    def test_ended_draft_and_cancelled_events_are_hidden(self):
+        past = timezone.now() - timedelta(days=2)
+        old = make_event(self.organizer, self.venue, title="Old", slug="old",
+                         start_at=past, end_at=past + timedelta(hours=3))
+        draft = make_event(self.organizer, self.venue, title="Draft", slug="draft", status="DRAFT")
+        cancelled = make_event(self.organizer, self.venue, title="Cancelled", slug="cancelled", status="CANCELLED")
+        for i, event in enumerate((old, draft, cancelled)):
+            self.make_role(event=event, title=f"Hidden {i}")
+        response = self.client.get(self.url)
+        for i in range(3):
+            self.assertNotContains(response, f"Hidden {i}")
+
+    def test_slots_left_and_full(self):
+        role = self.make_role(slots_total=2)
+        first = User.objects.create_user("p1", password="pw-12345-test", role="PERFORMER")
+        second = User.objects.create_user("p2", password="pw-12345-test", role="PERFORMER")
+        GigApplication.objects.create(gig_role=role, applicant=first, status="APPROVED")
+        GigApplication.objects.create(gig_role=role, applicant=second, status="PENDING")
+        self.assertContains(self.client.get(self.url), "1 of 2")
+        GigApplication.objects.filter(gig_role=role, status="PENDING").update(status="APPROVED")
+        response = self.client.get(self.url)
+        self.assertContains(response, "Full")
+        self.assertNotContains(response, "0 of 2")
+
+    def test_roles_are_ordered_by_event_start(self):
+        later = make_event(self.organizer, self.venue, title="Later", slug="later",
+                           start_at=timezone.now() + timedelta(days=9),
+                           end_at=timezone.now() + timedelta(days=9, hours=3))
+        self.make_role(event=later, title="Zed role")
+        self.make_role(title="Alpha role")
+        titles = [r.title for r in self.client.get(self.url).context["roles"]]
+        self.assertEqual(titles, ["Alpha role", "Zed role"])
+
+    def test_directory_is_one_query_however_many_roles(self):
+        for i in range(4):
+            self.make_role(title=f"Role {i}")
+        with self.assertNumQueries(1):
+            rows = list(open_gig_roles())
+            self.assertEqual(rows[0].event.venue.district.name, "Cebu City")
+            self.assertEqual(len(rows), 4)
+
+    def test_gigs_nav_link_is_shown_to_everyone(self):
+        self.assertContains(self.client.get(reverse("home:home")), f'href="{self.url}"')
+        self.client.force_login(self.attendee)
+        self.assertContains(self.client.get(reverse("home:home")), f'href="{self.url}"')
+
+
+class MyGigsFindButtonTests(PerformerTestBase):
+    def test_find_open_gigs_button_goes_to_the_directory(self):
+        self.client.force_login(self.performer)
+        response = self.client.get(self.list_url)
+        self.assertContains(response, reverse("gigs:role_directory"))
+        self.assertContains(response, "Find open gigs")

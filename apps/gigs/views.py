@@ -15,7 +15,7 @@ from .constants import (
 from .forms import GigApplicationForm, GigRoleForm
 from .models import GigApplication, GigRole
 from .rules import is_accepting_applications
-from .selectors import roles_with_applications
+from .selectors import open_gig_roles, roles_with_applications
 
 
 @organizer_required
@@ -60,6 +60,12 @@ def role_delete(request, pk):
         role.delete()
         messages.success(request, "Gig role deleted.")
     return redirect("events:detail", slug=slug)
+
+
+# ----------------------------------------------------------- public directory
+
+def role_directory(request):
+    return render(request, "gigs/role_directory.html", {"roles": open_gig_roles()})
 
 
 # ----------------------------------------------------------- performer views

@@ -6,7 +6,7 @@
 {% block content %}
 <div class="page-head">
     <h1 class="page-title">My gig applications</h1>
-    <a href="{% url 'events:list' %}" class="button primary-green">Find events with gigs</a>
+    <a href="{% url 'gigs:role_directory' %}" class="button primary-green">Find open gigs</a>
 </div>
 
 {% if applications %}
@@ -52,7 +52,7 @@
     <div class="window-body empty-state">
         <h2>No applications yet</h2>
         <p>Open an event with gigs and apply with a short note about yourself.</p>
-        <a href="{% url 'events:list' %}" class="button primary-green">Find events with gigs</a>
+        <a href="{% url 'gigs:role_directory' %}" class="button primary-green">Find open gigs</a>
     </div>
 </div>
 {% endif %}

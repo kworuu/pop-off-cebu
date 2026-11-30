@@ -97,6 +97,7 @@ def apply_to_tier(request, pk):
             application.vendor = request.user
             application.status = APPLICATION_PENDING
             application.reviewed_at = None
+            application.organizer_notes = ""  
             application.save()
             messages.success(request, "Application submitted.")
             return redirect("vendors:my_applications")

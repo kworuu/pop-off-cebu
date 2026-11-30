@@ -19,6 +19,7 @@
             <div class="nav-links">
                 <a href="{% url 'events:list' %}">Discovery</a>
                 <a href="{% url 'vendors:booth_directory' %}">Booths</a>
+                                <a href="{% url 'gigs:role_directory' %}">Gigs</a>
                 {% if user.is_authenticated %}
                     {% if user.role == 'ORGANIZER' %}
                         <a href="{% url 'events:mine' %}">My events</a>

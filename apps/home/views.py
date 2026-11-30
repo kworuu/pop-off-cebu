@@ -3,6 +3,7 @@ from django.urls import reverse
 
 from apps.events.constants import ORGANIZER_ROLE
 from apps.events.selectors import attach_going_counts, upcoming_published
+from apps.gigs.constants import PERFORMER_ROLE
 from apps.vendors.constants import VENDOR_ROLE
 
 LANES = [
@@ -31,6 +32,8 @@ def _lane_url(user, role):
         return reverse("events:create")
     if role == "VENDOR" and user.role == VENDOR_ROLE:
         return reverse("vendors:booth_directory")
+    if role == "PERFORMER" and user.role == PERFORMER_ROLE:
+        return reverse("gigs:role_directory")
     return reverse("events:list")
 
 
