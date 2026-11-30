@@ -12,7 +12,8 @@ from apps.permits.services import attach_compliance_gaps
 from .forms import BoothApplicationForm
 from .selectors import events_needing_vendors, open_booth_tiers
 from .selectors import tiers_with_applications
-from .forms import ApplicationReviewForm, BoothApplicationForm, BoothTierForm
+from apps.core.forms import ApplicationReviewForm
+from .forms import BoothApplicationForm, BoothTierForm
 
 User = get_user_model()
 
