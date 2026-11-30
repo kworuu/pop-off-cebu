@@ -1,0 +1,20 @@
+<div class="window-card">
+    <div class="window-header"><span>GIGS</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body">
+        {% for r in gig_roles %}
+            <div class="announcement">
+                <strong>{{ r.title }}</strong>
+                <span class="help">{{ r.get_role_type_display }} · {% if r.pay_amount %}PHP {{ r.pay_amount }}{% else %}Pay to be agreed{% endif %}{% if r.call_time %} · Call time {{ r.call_time|date:"M j, g:i A" }}{% endif %}</span>
+                <span class="help">{% if r.remaining > 0 %}{{ r.remaining }} of {{ r.slots_total }} slots left{% else %}Full{% endif %} · {% if r.accepting %}Open for applications{% if r.apply_by %} until {{ r.apply_by|date:"M j" }}{% endif %}{% else %}Applications closed{% endif %}</span>
+                {% if r.description %}<p>{{ r.description|linebreaksbr }}</p>{% endif %}
+                {% if is_owner %}
+                    <a href="{% url 'gigs:role_edit' r.pk %}">Edit</a>
+                    <form method="post" action="{% url 'gigs:role_delete' r.pk %}" class="nav-logout-form">{% csrf_token %}<button type="submit" class="button secondary button-sm">Delete</button></form>
+                {% endif %}
+            </div>
+        {% empty %}
+            <p class="muted">No gigs are listed for this event yet.</p>
+        {% endfor %}
+        {% if is_owner %}<a href="{% url 'gigs:role_create' event.slug %}" class="button">Add gig role</a>{% endif %}
+    </div>
+</div>

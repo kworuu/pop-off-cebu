@@ -11,10 +11,12 @@ from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
+from apps.core.capacity import with_remaining_slots
 from apps.core.decorators import organizer_required
+from apps.gigs.models import GigRole
+from apps.gigs.rules import is_accepting_applications
 from apps.vendors.constants import VENDOR_ROLE
 from apps.vendors.models import BoothApplication, BoothTier
-from apps.vendors.selectors import with_remaining_slots
 from apps.permits.models import EventPermit
 from apps.permits.services import generate_event_permits
 
@@ -125,6 +127,10 @@ def event_detail(request, slug):
         )
     for tier in booth_tiers:
         tier.my_status = my_statuses.get(tier.pk)
+    gig_roles = list(with_remaining_slots(GigRole.objects.filter(event=event)).order_by("title"))
+    today = timezone.localdate()
+    for role in gig_roles:
+        role.accepting = is_accepting_applications(role, today)
     going = RSVP.objects.filter(event=event, status=RSVP_GOING).aggregate(t=Sum("party_size"))["t"] or 0
     interested = RSVP.objects.filter(event=event, status=RSVP_INTERESTED).count()
     context = {
@@ -141,6 +147,7 @@ def event_detail(request, slug):
         "is_owner": is_owner,
         "rsvp_choices": RSVP_CHOICES,
         "booth_tiers": booth_tiers,
+        "gig_roles": gig_roles,
         "can_apply_booth": (
             user.is_authenticated and user.role == VENDOR_ROLE
             and event.status == EVENT_PUBLISHED and event.end_at >= now

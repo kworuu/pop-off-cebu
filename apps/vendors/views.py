@@ -2,19 +2,20 @@ from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 from django.utils import timezone
-from django.db import transaction
 
 from apps.events.constants import EVENT_CANCELLED
 from apps.events.models import Event
 from apps.permits.services import attach_compliance_gaps, vendor_compliance_gaps
-from apps.core.decorators import organizer_required
+from apps.core.capacity import (
+    APPLICANT_WITHDREW, FULL, review_with_capacity, withdraw_with_lock,
+)
+from apps.core.decorators import organizer_required, vendor_required
 from .forms import BoothTierForm
 from .models import BoothTier
 from .selectors import events_needing_vendors, open_booth_tiers, tiers_with_applications
-from apps.core.decorators import vendor_required   # extend your existing core.decorators import line
 from apps.events.constants import EVENT_PUBLISHED  # extend your existing events.constants import line
 from .constants import (
-    ACTIVE_APPLICATION_STATUSES, APPLICATION_APPROVED, APPLICATION_PENDING, APPLICATION_WITHDRAWN,
+    ACTIVE_APPLICATION_STATUSES, APPLICATION_PENDING, APPLICATION_WITHDRAWN,
 )
 from .forms import ApplicationReviewForm, BoothApplicationForm, BoothTierForm  # extend your existing .forms import line
 from .models import BoothApplication     # extend your existing .models import line
@@ -121,18 +122,11 @@ def my_applications(request):
 @vendor_required
 @require_POST
 def withdraw_application(request, pk):
-    get_object_or_404(BoothApplication, pk=pk, vendor=request.user)
-    with transaction.atomic():
-        # Same row lock the organizer's review takes, so a withdrawal and a review
-        # that land together are applied one after the other instead of overwriting
-        # each other (effective on PostgreSQL; SQLite ignores the lock).
-        application = BoothApplication.objects.select_for_update().get(pk=pk)
-        if application.status in ACTIVE_APPLICATION_STATUSES:
-            application.status = APPLICATION_WITHDRAWN
-            application.save(update_fields=["status"])
-            messages.success(request, "Application withdrawn.")
-        else:
-            messages.error(request, "This application can't be withdrawn.")
+    application = get_object_or_404(BoothApplication, pk=pk, vendor=request.user)
+    if withdraw_with_lock(application, ACTIVE_APPLICATION_STATUSES):
+        messages.success(request, "Application withdrawn.")
+    else:
+        messages.error(request, "This application can't be withdrawn.")
     return redirect("vendors:my_applications")
 
 
@@ -163,37 +157,25 @@ def review_application(request, pk):
     if not form.is_valid():
         messages.error(request, "Choose approve, waitlist or reject.")
         return back
-    decision = form.cleaned_data["decision"]
 
-    with transaction.atomic():
-        # Lock the tier row so two simultaneous approvals can't both take the last
-        # slot (effective on PostgreSQL; SQLite ignores the lock), then re-read the
-        # application so the checks below use fresh data.
-        tier = BoothTier.objects.select_for_update().get(pk=application.booth_tier_id)
-        application = BoothApplication.objects.select_for_update().get(pk=application.pk)
-
-        if application.status == APPLICATION_WITHDRAWN:
-            messages.error(request, "The vendor withdrew this application, so it can't be reviewed.")
-            return back
-        if decision == APPLICATION_APPROVED:
-            taken = (
-                BoothApplication.objects
-                .filter(booth_tier=tier, status=APPLICATION_APPROVED)
-                .exclude(pk=application.pk)
-                .count()
-            )
-            if taken >= tier.slots_total:
-                messages.error(
-                    request,
-                    f"All {tier.slots_total} slot(s) for {tier.name} are taken. "
-                    "Waitlist this vendor, or reject or waitlist an approved one first.",
-                )
-                return back
-
-        application.status = decision
-        application.organizer_notes = form.cleaned_data["organizer_notes"]
-        application.reviewed_at = timezone.now()
-        application.save(update_fields=["status", "organizer_notes", "reviewed_at"])
-
-    messages.success(request, f"Application marked {application.get_status_display().lower()}.")
+    outcome = review_with_capacity(
+        application,
+        parent_field="booth_tier",
+        decision=form.cleaned_data["decision"],
+        notes=form.cleaned_data["organizer_notes"],
+    )
+    if outcome.result == APPLICANT_WITHDREW:
+        messages.error(request, "The vendor withdrew this application, so it can't be reviewed.")
+    elif outcome.result == FULL:
+        tier = outcome.parent
+        messages.error(
+            request,
+            f"All {tier.slots_total} slot(s) for {tier.name} are taken. "
+            "Waitlist this vendor, or reject or waitlist an approved one first.",
+        )
+    else:
+        messages.success(
+            request,
+            f"Application marked {outcome.application.get_status_display().lower()}.",
+        )
     return back

@@ -1,21 +1,12 @@
-from django.db.models import Count, F, Prefetch, Q, Subquery
+from django.db.models import Prefetch, Subquery
 from django.utils import timezone
 
+from apps.core.capacity import with_remaining_slots
 from apps.events.constants import EVENT_PUBLISHED
 from apps.permits.constants import PERMIT_SCOPE_VENDOR
 from apps.permits.models import PermitType
 from apps.events.models import Event
-from .constants import APPLICATION_APPROVED
 from .models import BoothApplication, BoothTier
-
-
-def with_remaining_slots(tiers):
-    """Annotate booth tiers with `approved` (approved applications) and `remaining`
-    (slots left). Pending, waitlisted, rejected and withdrawn applications never
-    use a slot. This is the one place that rule is written down."""
-    return tiers.annotate(
-        approved=Count("applications", filter=Q(applications__status=APPLICATION_APPROVED)),
-    ).annotate(remaining=F("slots_total") - F("approved"))
 
 
 def open_booth_tiers():

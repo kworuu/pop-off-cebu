@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{% if role %}Edit gig role{% else %}Add gig role{% endif %} | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="window-card form-window wide">
+    <div class="window-header"><span>{% if role %}EDIT_GIG.EXE{% else %}NEW_GIG.EXE{% endif %}</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body">
+        <h2>{% if role %}Edit {{ role.title }}{% else %}Add a gig role{% endif %}</h2>
+        <p class="form-subtitle">{{ event.title }}</p>
+        <form method="post" class="event-form" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}
+            <fieldset>
+                <legend>The role</legend>
+                {% include "events/_field.html" with field=form.title %}
+                {% include "events/_field.html" with field=form.role_type %}
+                {% include "events/_field.html" with field=form.description %}
+            </fieldset>
+            <fieldset>
+                <legend>Slots and pay</legend>
+                {% include "events/_field.html" with field=form.slots_total %}
+                {% include "events/_field.html" with field=form.pay_amount %}
+            </fieldset>
+            <fieldset>
+                <legend>Schedule</legend>
+                {% include "events/_field.html" with field=form.call_time %}
+                {% include "events/_field.html" with field=form.apply_by %}
+                {% include "events/_field.html" with field=form.is_open %}
+            </fieldset>
+            <div class="form-actions">
+                <button type="submit" class="button primary-green">Save role</button>
+                <a href="{% url 'events:detail' event.slug %}" class="button secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
