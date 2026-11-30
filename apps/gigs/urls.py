@@ -8,4 +8,7 @@ urlpatterns = [
     path("events/<slug:slug>/roles/new/", views.role_create, name="role_create"),
     path("roles/<int:pk>/edit/", views.role_edit, name="role_edit"),
     path("roles/<int:pk>/delete/", views.role_delete, name="role_delete"),
+    path("roles/<int:pk>/apply/", views.apply_to_role, name="apply"),
+    path("applications/", views.my_applications, name="my_applications"),
+    path("applications/<int:pk>/withdraw/", views.withdraw_application, name="withdraw"),
 ]

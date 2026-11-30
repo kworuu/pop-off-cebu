@@ -12,7 +12,7 @@ from .constants import (
     ACTIVE_APPLICATION_STATUSES, APPLICATION_APPROVED, APPLICATION_PENDING,
     APPLICATION_REJECTED, APPLICATION_WAITLISTED, APPLICATION_WITHDRAWN,
 )
-from .forms import GigRoleForm
+from .forms import GigApplicationForm, GigRoleForm
 from .models import GigApplication, GigRole
 from .rules import is_accepting_applications
 
@@ -450,3 +450,300 @@ class GigApplicationModelTests(EventTestBase):
         application.refresh_from_db()
         self.assertEqual(application.status, "REJECTED")
         self.assertEqual(application.organizer_notes, "keep me")
+
+
+class GigApplicationFormTests(SimpleTestCase):
+    def test_rate_and_note_are_both_optional(self):
+        self.assertTrue(GigApplicationForm({"rate_amount": "", "cover_note": ""}).is_valid())
+
+    def test_valid_rate_and_note(self):
+        form = GigApplicationForm({"rate_amount": "1800", "cover_note": "Ten years of weddings"})
+        self.assertTrue(form.is_valid())
+        self.assertEqual(str(form.cleaned_data["rate_amount"]), "1800")
+
+    def test_negative_rate_is_rejected(self):
+        form = GigApplicationForm({"rate_amount": "-1", "cover_note": ""})
+        self.assertFalse(form.is_valid())
+        self.assertIn("negative", form.errors["rate_amount"][0])
+
+
+class PerformerTestBase(EventTestBase):
+    def setUp(self):
+        self.event = make_event(self.organizer, self.venue)
+        self.role = GigRole.objects.create(
+            event=self.event, title="Acoustic set", role_type="ENTERTAINMENT",
+            slots_total=1, pay_amount=1500,
+        )
+        self.performer = User.objects.create_user("kiko", password="pw-12345-test", role="PERFORMER")
+        self.performer.profile.business_or_stage_name = "DJ Kiko"
+        self.performer.profile.save()
+        self.apply_url = reverse("gigs:apply", args=[self.role.pk])
+        self.list_url = reverse("gigs:my_applications")
+        self.detail_url = reverse("events:detail", args=[self.event.slug])
+
+    def apply(self, rate="1800", note="Ten years of weddings", url=None):
+        return self.client.post(url or self.apply_url, {"rate_amount": rate, "cover_note": note})
+
+    def make_application(self, performer=None, **overrides):
+        fields = dict(gig_role=self.role, applicant=performer or self.performer)
+        fields.update(overrides)
+        return GigApplication.objects.create(**fields)
+
+    def other_performer(self, name="ana"):
+        return User.objects.create_user(name, password="pw-12345-test", role="PERFORMER")
+
+
+class ApplyToRoleTests(PerformerTestBase):
+    def test_anonymous_goes_to_login(self):
+        response = self.apply()
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_other_roles_cannot_apply(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        for user in (self.organizer, vendor, self.attendee):
+            self.client.force_login(user)
+            self.assertEqual(self.apply().status_code, 302)
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_performer_can_apply(self):
+        self.client.force_login(self.performer)
+        response = self.apply()
+        self.assertRedirects(response, self.list_url, fetch_redirect_response=False)
+        application = GigApplication.objects.get()
+        self.assertEqual(application.applicant, self.performer)
+        self.assertEqual(application.gig_role, self.role)
+        self.assertEqual(application.status, "PENDING")
+        self.assertEqual(str(application.rate_amount), "1800.00")
+        self.assertEqual(application.cover_note, "Ten years of weddings")
+
+    def test_blank_rate_means_the_listed_pay(self):
+        self.client.force_login(self.performer)
+        self.apply(rate="")
+        self.assertIsNone(GigApplication.objects.get().rate_amount)
+
+    def test_negative_rate_is_rejected(self):
+        self.client.force_login(self.performer)
+        response = self.apply(rate="-5")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "can&#x27;t be negative")
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_duplicate_application_is_refused(self):
+        self.client.force_login(self.performer)
+        self.apply()
+        response = self.apply(note="A different note")
+        self.assertRedirects(response, self.list_url, fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.count(), 1)
+        self.assertEqual(GigApplication.objects.get().cover_note, "Ten years of weddings")
+
+    def test_applying_beyond_capacity_is_allowed(self):
+        self.make_application(performer=self.other_performer(), status="APPROVED")  # the one slot is taken
+        self.client.force_login(self.performer)
+        self.apply()
+        self.assertEqual(GigApplication.objects.filter(gig_role=self.role).count(), 2)
+
+    def test_unpublished_event_returns_404(self):
+        draft = make_event(self.organizer, self.venue, title="Draft", slug="draft", status="DRAFT")
+        role = GigRole.objects.create(event=draft, title="Hidden", role_type="MEDIA", slots_total=1)
+        self.client.force_login(self.performer)
+        response = self.apply(url=reverse("gigs:apply", args=[role.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_ended_event_is_refused(self):
+        past = timezone.now() - timedelta(days=2)
+        old = make_event(self.organizer, self.venue, title="Old", slug="old",
+                         start_at=past, end_at=past + timedelta(hours=3))
+        role = GigRole.objects.create(event=old, title="Past gig", role_type="MEDIA", slots_total=1)
+        self.client.force_login(self.performer)
+        response = self.apply(url=reverse("gigs:apply", args=[role.pk]))
+        self.assertRedirects(response, reverse("events:detail", args=[old.slug]), fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_closed_role_is_refused(self):
+        self.role.is_open = False
+        self.role.save()
+        self.client.force_login(self.performer)
+        response = self.apply()
+        self.assertRedirects(response, self.detail_url, fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_passed_deadline_is_refused_but_the_deadline_day_is_fine(self):
+        self.client.force_login(self.performer)
+        self.role.apply_by = timezone.localdate() - timedelta(days=1)
+        self.role.save()
+        self.assertRedirects(self.apply(), self.detail_url, fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.count(), 0)
+        self.role.apply_by = timezone.localdate()
+        self.role.save()
+        self.assertRedirects(self.apply(), self.list_url, fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.count(), 1)
+
+    def test_blank_stage_name_blocks_applying(self):
+        self.performer.profile.business_or_stage_name = ""
+        self.performer.profile.save()
+        self.client.force_login(self.performer)
+        response = self.apply()
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Add your stage name")
+        self.assertEqual(GigApplication.objects.count(), 0)
+
+    def test_apply_page_shows_the_role_and_the_stage_name(self):
+        self.client.force_login(self.performer)
+        response = self.client.get(self.apply_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Acoustic set")
+        self.assertContains(response, "PHP 1500")
+        self.assertContains(response, "DJ Kiko")
+
+    def test_apply_page_mentions_a_missing_portfolio(self):
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(self.apply_url), "Add a portfolio link")
+        self.performer.profile.portfolio_url = "https://example.com/kiko"
+        self.performer.profile.save()
+        self.assertContains(self.client.get(self.apply_url), "https://example.com/kiko")
+
+    def test_reapplying_after_withdrawing_reopens_the_same_row(self):
+        old = self.make_application(
+            status="WITHDRAWN", reviewed_at=timezone.now(),
+            organizer_notes="Old note", rate_amount=1000, cover_note="First try",
+        )
+        self.client.force_login(self.performer)
+        self.apply(rate="1700", note="Second try")
+        self.assertEqual(GigApplication.objects.count(), 1)
+        old.refresh_from_db()
+        self.assertEqual(old.status, "PENDING")
+        self.assertIsNone(old.reviewed_at)
+        self.assertEqual(old.organizer_notes, "")
+        self.assertEqual(str(old.rate_amount), "1700.00")
+        self.assertEqual(old.cover_note, "Second try")
+
+    def test_cannot_reapply_once_the_role_is_closed(self):
+        self.make_application(status="WITHDRAWN")
+        self.role.is_open = False
+        self.role.save()
+        self.client.force_login(self.performer)
+        self.assertRedirects(self.apply(), self.detail_url, fetch_redirect_response=False)
+        self.assertEqual(GigApplication.objects.get().status, "WITHDRAWN")
+
+
+class WithdrawGigApplicationTests(PerformerTestBase):
+    def withdraw_url(self, application):
+        return reverse("gigs:withdraw", args=[application.pk])
+
+    def test_withdraw_marks_withdrawn(self):
+        application = self.make_application()
+        self.client.force_login(self.performer)
+        self.client.post(self.withdraw_url(application))
+        application.refresh_from_db()
+        self.assertEqual(application.status, "WITHDRAWN")
+
+    def test_waitlisted_and_approved_can_be_withdrawn(self):
+        for status in ("WAITLISTED", "APPROVED"):
+            GigApplication.objects.all().delete()
+            application = self.make_application(status=status)
+            self.client.force_login(self.performer)
+            self.client.post(self.withdraw_url(application))
+            application.refresh_from_db()
+            self.assertEqual(application.status, "WITHDRAWN")
+
+    def test_rejected_cannot_be_withdrawn(self):
+        application = self.make_application(status="REJECTED")
+        self.client.force_login(self.performer)
+        self.client.post(self.withdraw_url(application))
+        application.refresh_from_db()
+        self.assertEqual(application.status, "REJECTED")
+
+    def test_requires_post(self):
+        application = self.make_application()
+        self.client.force_login(self.performer)
+        self.assertEqual(self.client.get(self.withdraw_url(application)).status_code, 405)
+
+    def test_cannot_withdraw_someone_elses_application(self):
+        application = self.make_application(performer=self.other_performer())
+        self.client.force_login(self.performer)
+        self.assertEqual(self.client.post(self.withdraw_url(application)).status_code, 404)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "PENDING")
+
+    def test_other_roles_are_bounced(self):
+        application = self.make_application()
+        for user in (self.organizer, self.attendee):
+            self.client.force_login(user)
+            self.assertEqual(self.client.post(self.withdraw_url(application)).status_code, 302)
+        application.refresh_from_db()
+        self.assertEqual(application.status, "PENDING")
+
+    def test_withdrawing_an_approved_performer_frees_the_slot(self):
+        application = self.make_application(status="APPROVED")
+        before = self.client.get(self.detail_url).context["gig_roles"][0]
+        self.assertEqual(before.remaining, 0)
+        self.client.force_login(self.performer)
+        self.client.post(self.withdraw_url(application))
+        after = self.client.get(self.detail_url).context["gig_roles"][0]
+        self.assertEqual(after.remaining, 1)
+
+
+class MyGigApplicationsTests(PerformerTestBase):
+    def test_lists_only_the_performers_own_rows(self):
+        self.make_application()
+        self.make_application(performer=self.other_performer(), cover_note="Not mine")
+        self.client.force_login(self.performer)
+        response = self.client.get(self.list_url)
+        self.assertEqual([a.applicant for a in response.context["applications"]], [self.performer])
+        self.assertNotContains(response, "Not mine")
+
+    def test_empty_state(self):
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(self.list_url), "No applications yet")
+
+    def test_non_performers_are_redirected(self):
+        for user in (self.organizer, self.attendee):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(self.list_url).status_code, 302)
+        self.client.logout()
+        self.assertIn("/login/", self.client.get(self.list_url).url)
+
+    def test_row_details_and_organizer_note(self):
+        self.make_application(status="WAITLISTED", organizer_notes="You are next in line", rate_amount=1800)
+        self.client.force_login(self.performer)
+        response = self.client.get(self.list_url)
+        self.assertContains(response, "Acoustic set")
+        self.assertContains(response, "Your rate: PHP 1800")
+        self.assertContains(response, "Waitlisted")
+        self.assertContains(response, "You are next in line")
+
+    def test_listed_pay_is_shown_when_no_rate_was_given(self):
+        self.make_application()
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(self.list_url), "PHP 1500")
+
+    def test_active_row_has_a_withdraw_button(self):
+        application = self.make_application()
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(self.list_url), reverse("gigs:withdraw", args=[application.pk]))
+
+    def test_withdrawn_row_offers_reapply_only_while_the_role_is_open(self):
+        self.make_application(status="WITHDRAWN")
+        self.client.force_login(self.performer)
+        self.assertContains(self.client.get(self.list_url), self.apply_url)
+        self.role.is_open = False
+        self.role.save()
+        self.assertNotContains(self.client.get(self.list_url), self.apply_url)
+
+    def test_rejected_row_has_no_actions(self):
+        application = self.make_application(status="REJECTED")
+        self.client.force_login(self.performer)
+        response = self.client.get(self.list_url)
+        self.assertNotContains(response, reverse("gigs:withdraw", args=[application.pk]))
+        self.assertNotContains(response, self.apply_url)
+
+    def test_query_count_does_not_grow_with_applications(self):
+        self.client.force_login(self.performer)
+        for i in range(3):
+            event = make_event(self.organizer, self.venue, title=f"Event {i}", slug=f"event-{i}")
+            role = GigRole.objects.create(event=event, title=f"Role {i}", role_type="MEDIA", slots_total=1)
+            GigApplication.objects.create(gig_role=role, applicant=self.performer)
+        with self.assertNumQueries(3):  # session, user, applications
+            self.client.get(self.list_url)
