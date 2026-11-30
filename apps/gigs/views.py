@@ -3,8 +3,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from apps.core.capacity import withdraw_with_lock
+from apps.core.capacity import APPLICANT_WITHDREW, FULL, review_with_capacity, withdraw_with_lock
 from apps.core.decorators import organizer_required, performer_required
+from apps.core.forms import ApplicationReviewForm
 from apps.events.constants import EVENT_CANCELLED, EVENT_PUBLISHED
 from apps.events.models import Event
 
@@ -14,6 +15,7 @@ from .constants import (
 from .forms import GigApplicationForm, GigRoleForm
 from .models import GigApplication, GigRole
 from .rules import is_accepting_applications
+from .selectors import roles_with_applications
 
 
 @organizer_required
@@ -134,3 +136,51 @@ def withdraw_application(request, pk):
     else:
         messages.error(request, "This application can't be withdrawn.")
     return redirect("gigs:my_applications")
+
+
+
+
+# --------------------------------------------------------- organizer review
+
+@organizer_required
+def event_applications(request, slug):
+    event = get_object_or_404(Event, slug=slug, organizer=request.user)
+    return render(request, "gigs/event_applications.html", {
+        "event": event, "roles": roles_with_applications(event),
+    })
+
+
+@organizer_required
+@require_POST
+def review_application(request, pk):
+    application = get_object_or_404(
+        GigApplication.objects.select_related("gig_role__event"),
+        pk=pk, gig_role__event__organizer=request.user,
+    )
+    event = application.gig_role.event
+    back = redirect("gigs:event_applications", slug=event.slug)
+    if event.status == EVENT_CANCELLED:
+        messages.error(request, "This event is cancelled, so applications can't be reviewed.")
+        return back
+    form = ApplicationReviewForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Choose approve, waitlist or reject.")
+        return back
+    outcome = review_with_capacity(
+        application, parent_field="gig_role",
+        decision=form.cleaned_data["decision"], notes=form.cleaned_data["organizer_notes"],
+    )
+    if outcome.result == APPLICANT_WITHDREW:
+        messages.error(request, "The performer withdrew this application, so it can't be reviewed.")
+    elif outcome.result == FULL:
+        role = outcome.parent
+        messages.error(
+            request,
+            f"All {role.slots_total} slot(s) for {role.title} are taken. "
+            "Waitlist this performer, or reject or waitlist an approved one first.",
+        )
+    else:
+        messages.success(
+            request, f"Application marked {outcome.application.get_status_display().lower()}.",
+        )
+    return back

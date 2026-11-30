@@ -325,6 +325,7 @@ class GigGuardMatrixTests(EventTestBase):
         )
         self.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
         self.performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        self.application = GigApplication.objects.create(gig_role=self.role, applicant=self.performer)
         self.wrong_roles = {"VENDOR": self.vendor, "ATTENDEE": self.attendee, "PERFORMER": self.performer}
         self.events_list = reverse("events:list")
 
@@ -333,6 +334,8 @@ class GigGuardMatrixTests(EventTestBase):
             ("role_create", "get", reverse("gigs:role_create", args=[self.event.slug])),
             ("role_edit", "get", reverse("gigs:role_edit", args=[self.role.pk])),
             ("role_delete", "post", reverse("gigs:role_delete", args=[self.role.pk])),
+            ("event_applications", "get", reverse("gigs:event_applications", args=[self.event.slug])),
+            ("review", "post", reverse("gigs:review", args=[self.application.pk])),
         ]
 
     def test_anonymous_is_sent_to_login(self):
@@ -351,6 +354,8 @@ class GigGuardMatrixTests(EventTestBase):
                     self.assertEqual(response.status_code, 302)
                     self.assertEqual(response.url, self.events_list)
         self.assertTrue(GigRole.objects.filter(pk=self.role.pk).exists())
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, "PENDING")
 
     def test_the_owning_organizer_is_not_bounced(self):
         self.client.force_login(self.organizer)
@@ -919,3 +924,238 @@ class PerformerGuardMatrixTests(EventTestBase):
                 self.assertIn(response.status_code, (200, 302))
                 if response.status_code == 302:
                     self.assertNotEqual(response.url, self.events_list)
+
+
+class GigEventApplicationsPageTests(PerformerTestBase):
+    """The organizer's page listing every application, role by role."""
+
+    def setUp(self):
+        super().setUp()
+        self.url = reverse("gigs:event_applications", args=[self.event.slug])
+
+    def test_owner_sees_the_performer_and_the_application(self):
+        self.performer.profile.portfolio_url = "https://example.com/kiko"
+        self.performer.profile.save()
+        self.make_application(rate_amount=1800, cover_note="Ten years of weddings")
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "DJ Kiko")
+        self.assertContains(response, "PHP 1800")
+        self.assertContains(response, "Ten years of weddings")
+        self.assertContains(response, 'href="https://example.com/kiko" target="_blank" rel="noopener noreferrer"')
+
+    def test_blank_rate_shows_the_listed_pay(self):
+        self.make_application()
+        self.client.force_login(self.organizer)
+        self.assertContains(self.client.get(self.url), "PHP 1500")
+        self.assertContains(self.client.get(self.url), "(listed)")
+
+    def test_other_organizer_gets_404(self):
+        other = User.objects.create_user("org2", password="pw-12345-test", role="ORGANIZER")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    def test_non_organizers_are_redirected(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        for user in (self.performer, self.attendee, vendor):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(self.url).status_code, 302)
+
+    def test_anonymous_goes_to_login(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
+    def test_other_events_applications_are_not_listed(self):
+        other_event = make_event(self.organizer, self.venue, title="Other", slug="other")
+        other_role = GigRole.objects.create(event=other_event, title="Elsewhere", role_type="MEDIA", slots_total=1)
+        rival = self.other_performer("rival")
+        rival.profile.business_or_stage_name = "Rival Act"
+        rival.profile.save()
+        GigApplication.objects.create(gig_role=other_role, applicant=rival)
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.url)
+        self.assertNotContains(response, "Rival Act")
+        self.assertNotContains(response, "Elsewhere")
+
+    def test_role_shows_approved_count_and_waitlisted_status(self):
+        self.make_application(status="APPROVED")
+        self.make_application(performer=self.other_performer(), status="WAITLISTED")
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.url)
+        self.assertEqual(response.context["roles"][0].approved, 1)
+        self.assertContains(response, "Waitlisted")
+
+    def test_withdrawn_application_is_listed_without_a_form(self):
+        application = self.make_application(status=APPLICATION_WITHDRAWN)
+        self.client.force_login(self.organizer)
+        response = self.client.get(self.url)
+        self.assertContains(response, "Withdrawn by performer")
+        self.assertNotContains(response, reverse("gigs:review", args=[application.pk]))
+
+    def test_empty_states(self):
+        self.client.force_login(self.organizer)
+        self.assertContains(self.client.get(self.url), "No applications for this role yet")
+        empty = make_event(self.organizer, self.venue, title="Empty", slug="empty")
+        response = self.client.get(reverse("gigs:event_applications", args=[empty.slug]))
+        self.assertContains(response, "No gig roles yet")
+
+    def test_query_count_does_not_grow_with_applications(self):
+        self.client.force_login(self.organizer)
+        for i in range(3):
+            self.make_application(performer=self.other_performer(f"p{i}"))
+        with self.assertNumQueries(5):  # session, user, event, roles, applications
+            self.client.get(self.url)
+
+    def test_event_page_links_to_applications_for_owner_only(self):
+        self.client.force_login(self.organizer)
+        self.assertContains(self.client.get(self.detail_url), self.url)
+        self.client.force_login(self.performer)
+        self.assertNotContains(self.client.get(self.detail_url), self.url)
+        self.client.logout()
+        self.assertNotContains(self.client.get(self.detail_url), self.url)
+
+
+class ReviewGigApplicationTests(PerformerTestBase):
+    """Approve, waitlist and reject, with the shared capacity rule."""
+
+    def setUp(self):
+        super().setUp()
+        self.application = self.make_application()
+        self.review_url = reverse("gigs:review", args=[self.application.pk])
+        self.page_url = reverse("gigs:event_applications", args=[self.event.slug])
+
+    def rival(self, name="rival", **overrides):
+        return self.make_application(performer=self.other_performer(name), **overrides)
+
+    def review(self, decision, notes="", url=None):
+        return self.client.post(url or self.review_url, {"decision": decision, "organizer_notes": notes})
+
+    def refresh(self):
+        self.application.refresh_from_db()
+        return self.application
+
+    def test_approve_sets_status_notes_and_reviewed_at(self):
+        self.client.force_login(self.organizer)
+        response = self.review("APPROVED", "Soundcheck at 5 PM")
+        self.assertRedirects(response, self.page_url, fetch_redirect_response=False)
+        application = self.refresh()
+        self.assertEqual(application.status, "APPROVED")
+        self.assertEqual(application.organizer_notes, "Soundcheck at 5 PM")
+        self.assertIsNotNone(application.reviewed_at)
+
+    def test_waitlist_and_reject(self):
+        self.client.force_login(self.organizer)
+        self.review("WAITLISTED")
+        self.assertEqual(self.refresh().status, "WAITLISTED")
+        self.review("REJECTED", "Not a fit this time")
+        self.assertEqual(self.refresh().status, "REJECTED")
+
+    def test_performer_sees_the_organizers_note(self):
+        self.client.force_login(self.organizer)
+        self.review("REJECTED", "Not a fit this time")
+        self.client.force_login(self.performer)
+        response = self.client.get(self.list_url)
+        self.assertContains(response, "Not a fit this time")
+        self.assertContains(response, "Rejected")
+
+    def test_approve_beyond_capacity_is_refused(self):
+        self.rival(status="APPROVED")  # the role has 1 slot and it is taken
+        self.client.force_login(self.organizer)
+        response = self.review("APPROVED")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.refresh().status, "PENDING")
+        self.assertContains(self.client.get(self.page_url), "slot(s) for Acoustic set are taken")
+
+    def test_waitlist_is_allowed_when_full(self):
+        self.rival(status="APPROVED")
+        self.client.force_login(self.organizer)
+        self.review("WAITLISTED")
+        self.assertEqual(self.refresh().status, "WAITLISTED")
+
+    def test_reapproving_the_same_application_does_not_count_itself(self):
+        self.application.status = "APPROVED"
+        self.application.save()
+        self.client.force_login(self.organizer)
+        self.review("APPROVED", "Updated note")
+        application = self.refresh()
+        self.assertEqual(application.status, "APPROVED")
+        self.assertEqual(application.organizer_notes, "Updated note")
+
+    def test_rejecting_an_approved_performer_frees_the_slot(self):
+        self.application.status = "APPROVED"
+        self.application.save()
+        other = self.rival(status="WAITLISTED")
+        self.client.force_login(self.organizer)
+        self.review("REJECTED")
+        self.review("APPROVED", url=reverse("gigs:review", args=[other.pk]))
+        other.refresh_from_db()
+        self.assertEqual(other.status, "APPROVED")
+
+    def test_waitlisted_can_be_promoted_when_a_slot_is_free(self):
+        self.application.status = "WAITLISTED"
+        self.application.save()
+        self.client.force_login(self.organizer)
+        self.review("APPROVED")
+        self.assertEqual(self.refresh().status, "APPROVED")
+
+    def test_withdrawn_application_cannot_be_reviewed(self):
+        self.application.status = "WITHDRAWN"
+        self.application.save()
+        self.client.force_login(self.organizer)
+        self.review("APPROVED")
+        self.assertEqual(self.refresh().status, "WITHDRAWN")
+        self.assertContains(self.client.get(self.page_url), "Withdrawn by performer")
+
+    def test_invalid_decision_changes_nothing(self):
+        self.client.force_login(self.organizer)
+        self.review("WITHDRAWN")
+        self.assertEqual(self.refresh().status, "PENDING")
+        self.assertIsNone(self.refresh().reviewed_at)
+        self.assertContains(self.client.get(self.page_url), "Choose approve, waitlist or reject")
+
+    def test_cancelled_event_blocks_review(self):
+        self.event.status = "CANCELLED"
+        self.event.save()
+        self.client.force_login(self.organizer)
+        self.review("APPROVED")
+        self.assertEqual(self.refresh().status, "PENDING")
+
+    def test_other_organizer_gets_404(self):
+        other = User.objects.create_user("org2", password="pw-12345-test", role="ORGANIZER")
+        self.client.force_login(other)
+        self.assertEqual(self.review("APPROVED").status_code, 404)
+        self.assertEqual(self.refresh().status, "PENDING")
+
+    def test_performer_and_attendee_cannot_review(self):
+        for user in (self.performer, self.attendee):
+            self.client.force_login(user)
+            self.assertEqual(self.review("APPROVED").status_code, 302)
+        self.assertEqual(self.refresh().status, "PENDING")
+
+    def test_anonymous_goes_to_login(self):
+        response = self.review("APPROVED")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+        self.assertEqual(self.refresh().status, "PENDING")
+
+    def test_review_requires_post(self):
+        self.client.force_login(self.organizer)
+        self.assertEqual(self.client.get(self.review_url).status_code, 405)
+
+    def test_page_disables_the_button_for_the_current_status(self):
+        self.application.status = "WAITLISTED"
+        self.application.save()
+        self.client.force_login(self.organizer)
+        html = self.client.get(self.page_url).content.decode()
+        self.assertIn('value="WAITLISTED" class="button button-sm" disabled', html)
+        self.assertNotIn('value="APPROVED" class="button primary-green button-sm" disabled', html)
+
+    def test_approving_updates_slots_left_on_the_event_page(self):
+        self.client.force_login(self.organizer)
+        self.assertContains(self.client.get(self.detail_url), "1 of 1 slots left")
+        self.review("APPROVED")
+        self.assertContains(self.client.get(self.detail_url), "Full")
+        self.review("REJECTED")
+        self.assertContains(self.client.get(self.detail_url), "1 of 1 slots left")
