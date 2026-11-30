@@ -13,6 +13,7 @@ urlpatterns = [
     path("events/", include("apps.events.urls")),
     path("vendors/", include("apps.vendors.urls")),
     path("documents/", include("apps.permits.urls")),
+    path("gigs/", include("apps.gigs.urls")),
     path("", include("apps.home.urls")),
 ]
 
