@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}My events | Pop-off Cebu{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/events/events.css' %}">
+<link rel="stylesheet" href="{% static 'css/dashboards/dashboards.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">My events</h1>
+    <a href="{% url 'events:list' %}" class="button primary-green">Find a pop-up</a>
+</div>
+
+{% if has_any %}
+<div class="stat-grid">
+    {% for label, rsvps in groups %}
+    <div class="stat-tile"><span class="stat-label">{{ label }}</span><span class="stat-value">{{ rsvps|length }}</span></div>
+    {% endfor %}
+    <div class="stat-tile"><span class="stat-label">People going</span><span class="stat-value">{{ people_going }}</span></div>
+</div>
+
+{% for label, rsvps in groups %}
+{% if rsvps %}
+<div class="window-card">
+    <div class="window-header"><span>{{ label|upper }}</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        <table class="table">
+            <thead><tr><th>Event</th><th>When</th><th>Venue</th><th>Party</th></tr></thead>
+            <tbody>
+                {% for r in rsvps %}
+                <tr>
+                    <td><a href="{% url 'events:detail' r.event.slug %}">{{ r.event.title }}</a></td>
+                    <td>{{ r.event.start_at|date:"D, M j, g:i A" }}</td>
+                    <td>{{ r.event.venue.name }}<br><span class="help">{{ r.event.venue.district.name }}</span></td>
+                    <td>{% if r.status == "GOING" %}{{ r.party_size }}{% else %}<span class="muted">-</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endfor %}
+{% else %}
+<div class="window-card">
+    <div class="window-body empty-state">
+        <h2>No upcoming events yet</h2>
+        <p>RSVP or save an event and it will show up here.</p>
+        <a href="{% url 'events:list' %}" class="button primary-green">Find a pop-up</a>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

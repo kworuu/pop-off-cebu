@@ -1,0 +1,39 @@
+/* Dashboards feature. Uses the design tokens defined in css/base.css. */
+
+.stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+}
+
+.stat-tile {
+    background: var(--paper-card);
+    border: 2px solid var(--border-ink);
+    box-shadow: var(--shadow-retro);
+    padding: 14px 16px;
+}
+
+.stat-tile .stat-label {
+    display: block;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.stat-tile .stat-value {
+    display: block;
+    font-size: 32px;
+    font-weight: 900;
+    line-height: 1.1;
+    color: var(--green-utb);
+}
+
+.dash-section-title {
+    margin: 0 0 10px;
+    font-size: 15px;
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+}

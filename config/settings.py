@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'apps.permits',
     'apps.vendors',
     'apps.gigs',
+    'apps.dashboards',
 ]
 
 MIDDLEWARE = [

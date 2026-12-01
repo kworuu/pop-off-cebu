@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Performer dashboard | Pop-off Cebu{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/events/events.css' %}">
+<link rel="stylesheet" href="{% static 'css/dashboards/dashboards.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">Performer dashboard</h1>
+    <a href="{% url 'gigs:role_directory' %}" class="button primary-green">Find open gigs</a>
+</div>
+
+<div class="stat-grid">
+    {% for label, count in tiles %}
+    <div class="stat-tile"><span class="stat-label">{{ label }}</span><span class="stat-value">{{ count }}</span></div>
+    {% endfor %}
+</div>
+
+<div class="window-card">
+    <div class="window-header"><span>MY_SCHEDULE.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if schedule %}
+        <table class="table">
+            <thead><tr><th>When</th><th>Event</th><th>Role</th><th>Venue</th><th>Pay</th><th>Organizer notes</th></tr></thead>
+            <tbody>
+                {% for a in schedule %}
+                <tr>
+                    <td>{{ a.when|date:"D, M j, g:i A" }}</td>
+                    <td><a href="{% url 'events:detail' a.gig_role.event.slug %}">{{ a.gig_role.event.title }}</a></td>
+                    <td>{{ a.gig_role.title }}</td>
+                    <td>{{ a.gig_role.event.venue.name }}<br><span class="help">{{ a.gig_role.event.venue.district.name }}</span></td>
+                    <td>{% if a.rate_amount %}PHP {{ a.rate_amount }}{% elif a.gig_role.pay_amount %}PHP {{ a.gig_role.pay_amount }}{% else %}To be agreed{% endif %}</td>
+                    <td>{% if a.organizer_notes %}{{ a.organizer_notes }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <div class="empty-state">
+                <h2>Nothing booked yet</h2>
+                <p>Gigs you are approved for will show up here in date order.</p>
+                <a href="{% url 'gigs:my_applications' %}">See my applications</a>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

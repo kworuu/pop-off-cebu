@@ -31,3 +31,4 @@ def role_required(role, denied_message):
 organizer_required = role_required("ORGANIZER", "Only event organizers can do that.")
 vendor_required = role_required("VENDOR", "Only vendors can do that.")
 performer_required = role_required("PERFORMER", "Only performers can do that.")
+attendee_required = role_required("ATTENDEE", "Only attendees can do that.")
