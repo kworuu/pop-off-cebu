@@ -27,7 +27,10 @@
                     <td>{% if row.record.reference_no %}{{ row.record.reference_no }}{% else %}<span class="muted">None</span>{% endif %}</td>
                     <td>{% if row.record.expires_on %}{{ row.record.expires_on|date:"M j, Y" }}{% else %}<span class="muted">None</span>{% endif %}</td>
                     <td><span class="status-badge status-{{ row.state|lower }}">{{ row.state_label }}</span></td>
-                    <td><a href="{% url 'permits:upload' row.permit.pk %}" class="button button-sm{% if not row.record %} primary-green{% endif %}">{% if row.record %}Replace{% else %}Upload{% endif %}</a></td>
+                    <td>
+                        {% if row.record.document %}<a href="{% url 'permits:vendor_document_file' row.record.pk %}" target="_blank" rel="noopener noreferrer">View file</a>{% endif %}
+                        <a href="{% url 'permits:upload' row.permit.pk %}" class="button button-sm{% if not row.record %} primary-green{% endif %}">{% if row.record %}Replace{% else %}Upload{% endif %}</a>
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>

@@ -23,7 +23,7 @@
                     <td>{{ p.permit_type.issuing_office }}</td>
                     <td><span class="status-badge status-{{ p.status|lower }}">{{ p.get_status_display }}</span></td>
                     <td>{% if p.reference_no %}{{ p.reference_no }}{% else %}<span class="muted">None</span>{% endif %}</td>
-                    <td>{% if p.document %}<a href="{{ p.document.url }}" target="_blank" rel="noopener noreferrer">View file</a>{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{% if p.document %}<a href="{% url 'permits:event_permit_file' p.pk %}" target="_blank" rel="noopener noreferrer">View file</a>{% else %}<span class="muted">None</span>{% endif %}</td>
                     <td>{% if p.notes %}{{ p.notes }}{% else %}<span class="muted">None</span>{% endif %}</td>
                     <td><a href="{% url 'permits:event_permit_edit' event.slug p.pk %}" class="button button-sm">Update</a></td>
                 </tr>
