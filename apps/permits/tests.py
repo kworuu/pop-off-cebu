@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -13,8 +13,8 @@ from apps.events.tests import EventTestBase, make_event
 from apps.vendors.models import BoothTier
 
 from .constants import GAP_EXPIRED, GAP_MISSING, GAP_PENDING, MAX_DOCUMENT_BYTES
-from .models import BoothTierRequirement, PermitType, VendorCompliance
-from .services import vendor_compliance_gaps
+from .models import BoothTierRequirement, EventPermit, PermitType, VendorCompliance
+from .services import completion_percent, generate_event_permits, vendor_compliance_gaps
 
 User = get_user_model()
 
@@ -449,3 +449,189 @@ class VendorComplianceAdminTests(EventTestBase):
         self.assertEqual(vendor_compliance_gaps(self.vendor, tier), [])
         self.run_action("mark_expired", record)
         self.assertEqual([g.reason for g in vendor_compliance_gaps(self.vendor, tier)], [GAP_EXPIRED])
+
+class CompletionPercentTests(SimpleTestCase):
+    def test_none_when_there_are_no_permits(self):
+        self.assertIsNone(completion_percent(0, 0))
+
+    def test_rounds_to_a_whole_number(self):
+        self.assertEqual(completion_percent(1, 3), 33)
+        self.assertEqual(completion_percent(2, 3), 67)
+        self.assertEqual(completion_percent(2, 2), 100)
+        self.assertEqual(completion_percent(0, 4), 0)
+
+
+class EventPermitProgressTests(EventTestBase):
+    """The organizer's permit checklist and the page that records progress."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        media = override_settings(MEDIA_ROOT=tmp)
+        media.enable()
+        self.addCleanup(media.disable)
+        self.event = make_event(self.organizer, self.venue, has_food_stalls=True)
+        generate_event_permits(self.event)
+        self.always = EventPermit.objects.get(event=self.event, permit_type__code="ALWAYS_T")
+        self.food = EventPermit.objects.get(event=self.event, permit_type__code="FOOD_T")
+        self.list_url = reverse("permits:event_permits", args=[self.event.slug])
+        self.edit_url = reverse("permits:event_permit_edit", args=[self.event.slug, self.always.pk])
+        self.client.force_login(self.organizer)
+
+    def save(self, url=None, **overrides):
+        data = {"status": "IN_PROGRESS", "reference_no": "", "notes": ""}
+        data.update(overrides)
+        return self.client.post(url or self.edit_url, data)
+
+    def pdf(self, name="scan.pdf"):
+        return SimpleUploadedFile(name, b"%PDF-1.4 test file", content_type="application/pdf")
+
+    def refresh(self, permit=None):
+        permit = permit or self.always
+        permit.refresh_from_db()
+        return permit
+
+    # ---- access
+    def test_anonymous_goes_to_login(self):
+        self.client.logout()
+        for url in (self.list_url, self.edit_url):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn("/login/", response.url)
+
+    def test_non_organizers_are_redirected(self):
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        for user in (self.attendee, vendor, performer):
+            self.client.force_login(user)
+            for url in (self.list_url, self.edit_url):
+                with self.subTest(role=user.role, url=url):
+                    self.assertRedirects(self.client.get(url), reverse("events:list"), fetch_redirect_response=False)
+        self.assertEqual(self.refresh().status, "REQUIRED")
+
+    def test_other_organizer_gets_404_and_cannot_change_anything(self):
+        other = User.objects.create_user("org2", password="pw-12345-test", role="ORGANIZER")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(self.list_url).status_code, 404)
+        self.assertEqual(self.client.get(self.edit_url).status_code, 404)
+        self.assertEqual(self.save(status="APPROVED", reference_no="X-1").status_code, 404)
+        self.assertEqual(self.refresh().status, "REQUIRED")
+
+    def test_permit_of_another_event_cannot_be_edited_through_my_slug(self):
+        other_event = make_event(self.organizer, self.venue, title="Other", slug="other")
+        generate_event_permits(other_event)
+        foreign = EventPermit.objects.filter(event=other_event).first()
+        url = reverse("permits:event_permit_edit", args=[self.event.slug, foreign.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    # ---- the checklist page
+    def test_checklist_lists_permits_and_progress(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Always")
+        self.assertContains(response, "Food")
+        self.assertContains(response, "0 of 2")
+
+    def test_progress_updates_when_a_permit_is_approved(self):
+        self.save(status="APPROVED", reference_no="BR-2026-01")
+        response = self.client.get(self.list_url)
+        self.assertContains(response, "1 of 2")
+        self.assertContains(response, "50%")
+        self.assertContains(response, "BR-2026-01")
+
+    def test_event_with_no_permits_shows_an_empty_state(self):
+        bare = make_event(self.organizer, self.venue, title="Bare", slug="bare")
+        response = self.client.get(reverse("permits:event_permits", args=[bare.slug]))
+        self.assertContains(response, "No permits apply")
+
+    def test_event_page_links_to_permit_progress_for_the_owner_only(self):
+        detail = reverse("events:detail", args=[self.event.slug])
+        self.assertContains(self.client.get(detail), self.list_url)
+        self.client.force_login(self.attendee)
+        self.assertNotContains(self.client.get(detail), self.list_url)
+
+    # ---- recording progress
+    def test_edit_page_loads(self):
+        response = self.client.get(self.edit_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Where is this permit?")
+
+    def test_save_updates_status_reference_and_notes(self):
+        response = self.save(status="IN_PROGRESS", reference_no="Receipt 55", notes="Queue at City Hall")
+        self.assertRedirects(response, self.list_url, fetch_redirect_response=False)
+        permit = self.refresh()
+        self.assertEqual((permit.status, permit.reference_no, permit.notes),
+                         ("IN_PROGRESS", "Receipt 55", "Queue at City Hall"))
+        self.assertIsNone(permit.submitted_at)
+        self.assertIsNone(permit.approved_at)
+
+    def test_submitted_sets_submitted_at_once(self):
+        self.save(status="SUBMITTED")
+        first = self.refresh().submitted_at
+        self.assertIsNotNone(first)
+        self.save(status="SUBMITTED", notes="Still waiting")
+        self.assertEqual(self.refresh().submitted_at, first)
+
+    def test_approved_sets_both_timestamps_and_leaving_approved_clears_approved_at(self):
+        self.save(status="APPROVED", reference_no="BR-1")
+        permit = self.refresh()
+        self.assertIsNotNone(permit.submitted_at)
+        self.assertIsNotNone(permit.approved_at)
+        self.save(status="REJECTED", reference_no="BR-1")
+        permit = self.refresh()
+        self.assertIsNone(permit.approved_at)
+        self.assertIsNotNone(permit.submitted_at)
+
+    def test_approved_needs_a_reference_number(self):
+        response = self.save(status="APPROVED", reference_no="  ")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Enter the reference number")
+        self.assertEqual(self.refresh().status, "REQUIRED")
+
+    def test_invalid_status_is_rejected(self):
+        response = self.save(status="DONE")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.refresh().status, "REQUIRED")
+
+    # ---- the file
+    def test_valid_pdf_is_stored_under_a_random_name(self):
+        self.save(document=self.pdf("my receipt.pdf"))
+        permit = self.refresh()
+        self.assertTrue(permit.document.name.startswith("permits/events/"))
+        self.assertTrue(permit.document.name.endswith(".pdf"))
+        self.assertNotIn("receipt", permit.document.name)
+        self.assertTrue(os.path.exists(permit.document.path))
+
+    def test_replacing_the_file_deletes_the_old_one(self):
+        self.save(document=self.pdf())
+        old_path = self.refresh().document.path
+        self.save(document=self.pdf("second.pdf"))
+        new_path = self.refresh().document.path
+        self.assertNotEqual(old_path, new_path)
+        self.assertFalse(os.path.exists(old_path))
+        self.assertTrue(os.path.exists(new_path))
+
+    def test_saving_without_a_new_file_keeps_the_old_one(self):
+        self.save(document=self.pdf())
+        path = self.refresh().document.path
+        self.save(status="SUBMITTED")
+        self.assertEqual(self.refresh().document.path, path)
+        self.assertTrue(os.path.exists(path))
+
+    def test_fake_pdf_is_rejected(self):
+        fake = SimpleUploadedFile("virus.pdf", b"MZ not a pdf", content_type="application/pdf")
+        response = self.save(document=fake)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "does not look like a real PDF")
+        self.assertFalse(self.refresh().document)
+
+    def test_wrong_extension_is_rejected(self):
+        response = self.save(document=SimpleUploadedFile("notes.txt", b"hello"))
+        self.assertContains(response, "Upload a PDF, JPG or PNG file.")
+        self.assertFalse(self.refresh().document)
+
+    def test_oversized_file_is_rejected(self):
+        big = SimpleUploadedFile("big.pdf", b"%PDF-" + b"0" * MAX_DOCUMENT_BYTES, content_type="application/pdf")
+        response = self.save(document=big)
+        self.assertContains(response, "larger than 5 MB")
+        self.assertFalse(self.refresh().document)

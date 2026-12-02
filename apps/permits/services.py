@@ -145,3 +145,12 @@ def attach_compliance_gaps(tiers, event):
                 if reason:
                     gaps.append(ComplianceGap(permit_type=permit_type, reason=reason))
             application.compliance_gaps = gaps
+
+
+
+
+def completion_percent(done, total):
+    """Whole-number percentage of permits approved, or None when there are none."""
+    if not total:
+        return None
+    return round(100 * done / total)

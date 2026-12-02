@@ -4,9 +4,11 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.events.models import RSVP
+from apps.events.models import RSVP, Event
 from apps.events.tests import EventTestBase, make_event
 from apps.gigs.models import GigApplication, GigRole
+from apps.permits.models import EventPermit, PermitType, VendorCompliance
+from apps.vendors.models import BoothApplication, BoothTier
 
 User = get_user_model()
 
@@ -26,8 +28,8 @@ class DashboardRedirectTests(EventTestBase):
         expected = {
             performer: reverse("dashboards:performer"),
             self.attendee: reverse("dashboards:attendee"),
-            self.organizer: reverse("events:mine"),
-            vendor: reverse("vendors:my_applications"),
+            self.organizer: reverse("dashboards:organizer"),
+            vendor: reverse("dashboards:vendor"),
         }
         for user, target in expected.items():
             with self.subTest(role=user.role):
@@ -44,8 +46,13 @@ class DashboardGuardTests(EventTestBase):
         self.urls = {
             "performer": reverse("dashboards:performer"),
             "attendee": reverse("dashboards:attendee"),
+            "vendor": reverse("dashboards:vendor"),
+            "organizer": reverse("dashboards:organizer"),
         }
-        self.allowed = {"performer": self.performer, "attendee": self.attendee}
+        self.allowed = {
+            "performer": self.performer, "attendee": self.attendee,
+            "vendor": self.vendor, "organizer": self.organizer,
+        }
 
     def test_anonymous_is_sent_to_login(self):
         for name, url in self.urls.items():
@@ -221,4 +228,221 @@ class AttendeeDashboardTests(EventTestBase):
         for i in range(4):
             self.rsvp(self.extra_event(f"Event {i}"), ["GOING", "INTERESTED", "SAVED", "GOING"][i])
         with self.assertNumQueries(3):  # session, user, rsvps
+            self.client.get(self.url)
+
+
+class VendorDashboardTests(EventTestBase):
+    def setUp(self):
+        self.vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        self.url = reverse("dashboards:vendor")
+        self.event = make_event(self.organizer, self.venue, title="Night Market", slug="night-market")
+        self.tier = self.make_tier(self.event)
+        self.client.force_login(self.vendor)
+
+    def make_tier(self, event, name="Dry goods", **overrides):
+        fields = dict(event=event, name=name, booth_category="DRY_GOODS",
+                      max_width_m=2, max_depth_m=2, power_watts=0, fee=500, slots_total=5)
+        fields.update(overrides)
+        return BoothTier.objects.create(**fields)
+
+    def apply(self, tier=None, status="APPROVED", vendor=None, **overrides):
+        return BoothApplication.objects.create(
+            booth_tier=tier or self.tier, vendor=vendor or self.vendor,
+            product_description="Candles", status=status, **overrides,
+        )
+
+    def other_vendor(self, name="ven2"):
+        return User.objects.create_user(name, password="pw-12345-test", role="VENDOR")
+
+    def test_empty_state_and_zero_tiles(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, "No booths confirmed yet")
+        self.assertContains(response, "No applications yet")
+        self.assertEqual([count for _, count in response.context["tiles"]], [0, 0, 0, 0, 0])
+
+    def test_status_tiles_count_every_status(self):
+        for i, status in enumerate(("PENDING", "PENDING", "APPROVED", "WAITLISTED", "REJECTED", "WITHDRAWN")):
+            self.apply(self.make_tier(self.event, name=f"Tier {i}"), status=status)
+        self.apply(self.make_tier(self.event, name="Rival tier"), vendor=self.other_vendor())
+        tiles = dict(self.client.get(self.url).context["tiles"])
+        self.assertEqual(tiles, {"Pending": 2, "Approved": 1, "Waitlisted": 1, "Rejected": 1, "Withdrawn": 1})
+
+    def test_only_approved_upcoming_booths_are_listed(self):
+        past = timezone.now() - timedelta(days=2)
+        old = make_event(self.organizer, self.venue, title="Old", slug="old",
+                         start_at=past, end_at=past + timedelta(hours=3))
+        draft = make_event(self.organizer, self.venue, title="Draft", slug="draft", status="DRAFT")
+        self.apply(self.make_tier(old, name="Ended booth"))
+        self.apply(self.make_tier(draft, name="Draft booth"))
+        self.apply(self.make_tier(self.event, name="Pending booth"), status="PENDING")
+        self.apply(self.make_tier(self.event, name="Rival booth"), vendor=self.other_vendor())
+        self.apply(self.make_tier(self.event, name="Booked booth"))
+        self.assertEqual([a.booth_tier.name for a in self.client.get(self.url).context["booked"]], ["Booked booth"])
+
+    def test_booked_booths_are_ordered_by_event_start(self):
+        now = timezone.now()
+        later = make_event(self.organizer, self.venue, title="Later", slug="later",
+                           start_at=now + timedelta(days=9), end_at=now + timedelta(days=9, hours=3))
+        self.apply(self.make_tier(later, name="Later booth"))
+        self.apply(self.make_tier(self.event, name="Sooner booth"))
+        names = [a.booth_tier.name for a in self.client.get(self.url).context["booked"]]
+        self.assertEqual(names, ["Sooner booth", "Later booth"])
+
+    def test_recent_applications_show_status_and_notes_newest_first_capped_at_five(self):
+        for i in range(7):
+            self.apply(self.make_tier(self.event, name=f"Tier {i}"), status="REJECTED",
+                       organizer_notes=f"Note {i}")
+        recent = list(self.client.get(self.url).context["recent"])
+        self.assertEqual(len(recent), 5)
+        self.assertEqual(recent[0].booth_tier.name, "Tier 6")
+        self.assertContains(self.client.get(self.url), "Note 6")
+
+    def test_document_summary_counts_each_state(self):
+        verified = PermitType.objects.create(code="V1", name="Health card", issuing_office="CHD",
+                                             scope="VENDOR", trigger_rule="ALWAYS", description="")
+        pending = PermitType.objects.create(code="V2", name="Sanitary", issuing_office="CHD",
+                                            scope="VENDOR", trigger_rule="ALWAYS", description="")
+        expired = PermitType.objects.create(code="V3", name="Fire", issuing_office="BFP",
+                                            scope="VENDOR", trigger_rule="ALWAYS", description="")
+        PermitType.objects.create(code="V4", name="Missing one", issuing_office="X",
+                                  scope="VENDOR", trigger_rule="ALWAYS", description="")
+        PermitType.objects.create(code="E1", name="Event only", issuing_office="X",
+                                  scope="EVENT", trigger_rule="ALWAYS", description="")
+        for permit, status in ((verified, "VERIFIED"), (pending, "PENDING"), (expired, "EXPIRED")):
+            VendorCompliance.objects.create(vendor=self.vendor, permit_type=permit, status=status,
+                                            document="permits/vendors/x.pdf")
+        summary = dict(self.client.get(self.url).context["documents"])
+        self.assertEqual(summary, {"Verified": 1, "Awaiting verification": 1,
+                                   "Expired or expires before the event": 1, "Not uploaded": 1})
+
+    def test_other_vendors_documents_do_not_count(self):
+        permit = PermitType.objects.create(code="V1", name="Health card", issuing_office="CHD",
+                                           scope="VENDOR", trigger_rule="ALWAYS", description="")
+        VendorCompliance.objects.create(vendor=self.other_vendor(), permit_type=permit, status="VERIFIED",
+                                        document="permits/vendors/x.pdf")
+        self.assertEqual(dict(self.client.get(self.url).context["documents"])["Not uploaded"], 1)
+
+    def test_query_count_is_fixed(self):
+        for i in range(4):
+            self.apply(self.make_tier(self.event, name=f"Tier {i}"))
+        with self.assertNumQueries(7):  # session, user, tiles, booked, recent, documents, permit types
+            self.client.get(self.url)
+
+
+class OrganizerDashboardTests(EventTestBase):
+    def setUp(self):
+        self.url = reverse("dashboards:organizer")
+        self.event = make_event(self.organizer, self.venue, title="Night Market", slug="night-market")
+        self.client.force_login(self.organizer)
+
+    def user(self, name, role):
+        return User.objects.create_user(name, password="pw-12345-test", role=role)
+
+    def tier(self, event=None, name="Dry goods", slots_total=5):
+        return BoothTier.objects.create(
+            event=event or self.event, name=name, booth_category="DRY_GOODS",
+            max_width_m=2, max_depth_m=2, power_watts=0, fee=500, slots_total=slots_total,
+        )
+
+    def role(self, event=None, title="Acoustic set", slots_total=2):
+        return GigRole.objects.create(
+            event=event or self.event, title=title, role_type="ENTERTAINMENT", slots_total=slots_total,
+        )
+
+    def row(self, event=None):
+        events = self.client.get(self.url).context["events"]
+        wanted = (event or self.event).pk
+        return next(e for e in events if e.pk == wanted)
+
+    def test_empty_state_and_zero_tiles(self):
+        RSVP.objects.all().delete()
+        Event.objects.all().delete()
+        response = self.client.get(self.url)
+        self.assertContains(response, "No upcoming events")
+        self.assertEqual([count for _, count in response.context["tiles"]], [0, 0, 0, 0])
+
+    def test_rsvp_numbers_sum_party_sizes_of_going_only(self):
+        for i, (status, size) in enumerate((("GOING", 3), ("GOING", 2), ("INTERESTED", 9), ("SAVED", 4))):
+            RSVP.objects.create(event=self.event, user=self.user(f"a{i}", "ATTENDEE"), status=status, party_size=size)
+        row = self.row()
+        self.assertEqual((row.going, row.interested), (5, 1))
+
+    def test_booth_numbers(self):
+        first, second = self.tier(name="A", slots_total=3), self.tier(name="B", slots_total=2)
+        for i, (tier, status) in enumerate(((first, "APPROVED"), (first, "PENDING"), (second, "PENDING"),
+                                            (second, "REJECTED"), (second, "WITHDRAWN"))):
+            BoothApplication.objects.create(booth_tier=tier, vendor=self.user(f"v{i}", "VENDOR"),
+                                            product_description="x", status=status)
+        row = self.row()
+        self.assertEqual((row.booth_slots, row.booth_approved, row.booth_pending), (5, 1, 2))
+
+    def test_gig_numbers_and_open_positions(self):
+        first, second = self.role(title="A", slots_total=2), self.role(title="B", slots_total=1)
+        for i, (role, status) in enumerate(((first, "APPROVED"), (second, "APPROVED"), (first, "PENDING"),
+                                            (first, "WAITLISTED"))):
+            GigApplication.objects.create(gig_role=role, applicant=self.user(f"p{i}", "PERFORMER"), status=status)
+        row = self.row()
+        self.assertEqual((row.gig_slots, row.gig_approved, row.gig_pending, row.gig_open), (3, 2, 1, 1))
+
+    def test_permit_completion_rate(self):
+        types = PermitType.objects.filter(scope="EVENT").order_by("code")
+        for permit_type, status in zip(types, ("APPROVED", "SUBMITTED", "REQUIRED")):
+            EventPermit.objects.create(event=self.event, permit_type=permit_type, status=status)
+        row = self.row()
+        self.assertEqual((row.permit_total, row.permit_done, row.permit_percent), (3, 1, 33))
+        self.assertContains(self.client.get(self.url), "33%")
+
+    def test_event_without_permits_has_no_percentage(self):
+        row = self.row()
+        self.assertEqual((row.permit_total, row.permit_percent), (0, None))
+        self.assertContains(self.client.get(self.url), "None needed")
+
+    def test_tiles_add_up_across_events(self):
+        other = make_event(self.organizer, self.venue, title="Second", slug="second")
+        RSVP.objects.create(event=self.event, user=self.user("a1", "ATTENDEE"), status="GOING", party_size=4)
+        RSVP.objects.create(event=other, user=self.user("a2", "ATTENDEE"), status="GOING", party_size=2)
+        BoothApplication.objects.create(booth_tier=self.tier(), vendor=self.user("v1", "VENDOR"),
+                                        product_description="x", status="PENDING")
+        GigApplication.objects.create(gig_role=self.role(other, "R"), applicant=self.user("p1", "PERFORMER"),
+                                      status="PENDING")
+        EventPermit.objects.create(event=self.event, permit_type=PermitType.objects.filter(scope="EVENT").first(),
+                                   status="REQUIRED")
+        tiles = dict(self.client.get(self.url).context["tiles"])
+        self.assertEqual(tiles, {"Upcoming events": 2, "People going": 6, "To review": 2, "Permits outstanding": 1})
+
+    def test_only_my_upcoming_non_cancelled_events_are_listed(self):
+        past = timezone.now() - timedelta(days=2)
+        make_event(self.organizer, self.venue, title="Old one", slug="old-one",
+                   start_at=past, end_at=past + timedelta(hours=3))
+        make_event(self.organizer, self.venue, title="Cancelled one", slug="cancelled-one", status="CANCELLED")
+        make_event(self.organizer, self.venue, title="Draft one", slug="draft-one", status="DRAFT")
+        rival = self.user("org2", "ORGANIZER")
+        make_event(rival, self.venue, title="Rival event", slug="rival-event")
+        titles = sorted(e.title for e in self.client.get(self.url).context["events"])
+        self.assertEqual(titles, ["Draft one", "Night Market"])
+
+    def test_other_organizers_applications_do_not_leak_in(self):
+        rival = self.user("org2", "ORGANIZER")
+        rival_event = make_event(rival, self.venue, title="Rival event", slug="rival-event")
+        BoothApplication.objects.create(booth_tier=self.tier(rival_event), vendor=self.user("v1", "VENDOR"),
+                                        product_description="x", status="PENDING")
+        self.assertEqual(self.row().booth_pending, 0)
+
+    def test_events_are_ordered_soonest_first(self):
+        later = make_event(self.organizer, self.venue, title="Later", slug="later",
+                           start_at=timezone.now() + timedelta(days=9), end_at=timezone.now() + timedelta(days=9, hours=3))
+        titles = [e.title for e in self.client.get(self.url).context["events"]]
+        self.assertEqual(titles, ["Night Market", "Later"])
+
+    def test_page_links_to_each_management_screen(self):
+        response = self.client.get(self.url)
+        for name in ("vendors:event_applications", "gigs:event_applications", "permits:event_permits"):
+            self.assertContains(response, reverse(name, args=[self.event.slug]))
+
+    def test_query_count_is_fixed(self):
+        for i in range(3):
+            event = make_event(self.organizer, self.venue, title=f"E{i}", slug=f"e{i}")
+            self.tier(event, name=f"T{i}")
+            self.role(event, title=f"R{i}")
+        with self.assertNumQueries(9):  # session, user, events, rsvps, tiers, booth apps, roles, gig apps, permits
             self.client.get(self.url)

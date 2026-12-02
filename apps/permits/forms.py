@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.utils import timezone
 
 from .constants import ALLOWED_DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES
-from .models import VendorCompliance
+from .models import EventPermit, VendorCompliance
 
 # First bytes of each allowed type. The extension alone is easy to fake.
 _SIGNATURES = {
@@ -72,4 +72,38 @@ class VendorDocumentForm(forms.ModelForm):
             self.add_error("expires_on", "This document has already expired.")
         if issued and expires and expires < issued:
             self.add_error("expires_on", "The expiry date must be after the issue date.")
+        return cleaned
+
+
+
+
+class EventPermitForm(forms.ModelForm):
+    """An organizer recording progress on one permit of their event."""
+
+    class Meta:
+        model = EventPermit
+        fields = ("status", "reference_no", "notes", "document")
+        labels = {
+            "status": "Where is this permit?",
+            "reference_no": "Reference or receipt number",
+            "notes": "Notes (optional)",
+            "document": "Scan or photo (PDF, JPG or PNG, max 5 MB, optional)",
+        }
+        help_texts = {"reference_no": "Required once the permit is approved."}
+        widgets = {
+            "notes": forms.Textarea(attrs={"rows": 3}),
+            "document": forms.FileInput(attrs={"accept": ".pdf,.jpg,.jpeg,.png"}),
+        }
+
+    def clean_document(self):
+        document = self.cleaned_data.get("document")
+        if isinstance(document, UploadedFile):  # a new upload, not the file on record
+            ext = validate_document_file(document)
+            document.name = uuid.uuid4().hex + ext  # no original filename on disk
+        return document
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("status") == EventPermit.Status.APPROVED and not (cleaned.get("reference_no") or "").strip():
+            self.add_error("reference_no", "Enter the reference number the office gave you.")
         return cleaned

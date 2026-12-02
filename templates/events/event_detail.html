@@ -154,6 +154,7 @@
                 <a href="{% url 'events:edit' event.slug %}" class="button full-width">Edit event</a>
                 <a href="{% url 'vendors:event_applications' event.slug %}" class="button secondary full-width">Booth applications</a>
                 <a href="{% url 'gigs:event_applications' event.slug %}" class="button secondary full-width">Gig applications</a>
+                <a href="{% url 'permits:event_permits' event.slug %}" class="button secondary full-width">Update permit progress</a>
                 <h3 class="side-heading">Permit checklist</h3>
                 {% if permits %}
                     <ul class="permit-list">

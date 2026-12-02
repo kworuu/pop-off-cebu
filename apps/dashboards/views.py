@@ -1,7 +1,7 @@
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 
-from apps.core.decorators import attendee_required, performer_required
+from apps.core.decorators import attendee_required, organizer_required, performer_required, vendor_required
 
 from . import selectors
 
@@ -10,8 +10,8 @@ from . import selectors
 ROLE_HOME = {
     "PERFORMER": "dashboards:performer",
     "ATTENDEE": "dashboards:attendee",
-    "ORGANIZER": "events:mine",
-    "VENDOR": "vendors:my_applications",
+    "ORGANIZER": "dashboards:organizer",
+    "VENDOR": "dashboards:vendor",
 }
 
 
@@ -35,3 +35,22 @@ def attendee_dashboard(request):
         "groups": groups, "people_going": people_going,
         "has_any": any(rsvps for _, rsvps in groups),
     })
+
+
+
+
+@vendor_required
+def vendor_dashboard(request):
+    return render(request, "dashboards/vendor.html", {
+        "tiles": selectors.vendor_status_tiles(request.user),
+        "booked": selectors.vendor_booked_booths(request.user),
+        "recent": selectors.vendor_recent_applications(request.user),
+        "documents": selectors.vendor_document_summary(request.user),
+    })
+
+
+
+@organizer_required
+def organizer_dashboard(request):
+    events, tiles = selectors.organizer_summary(request.user)
+    return render(request, "dashboards/organizer.html", {"events": events, "tiles": tiles})
