@@ -446,3 +446,17 @@ class OrganizerDashboardTests(EventTestBase):
             self.role(event, title=f"R{i}")
         with self.assertNumQueries(9):  # session, user, events, rsvps, tiers, booth apps, roles, gig apps, permits
             self.client.get(self.url)
+
+
+class DashboardNavLinkTests(EventTestBase):
+    def test_anonymous_visitors_do_not_see_the_link(self):
+        self.assertNotContains(self.client.get(reverse("home:home")), ">Dashboard<")
+
+    def test_every_role_sees_it_and_it_points_to_the_dashboard_router(self):
+        performer = User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")
+        vendor = User.objects.create_user("ven", password="pw-12345-test", role="VENDOR")
+        for user in (self.organizer, self.attendee, performer, vendor):
+            with self.subTest(role=user.role):
+                self.client.force_login(user)
+                response = self.client.get(reverse("home:home"))
+                self.assertContains(response, f'<a href="{reverse("dashboards:home")}">Dashboard</a>')

@@ -33,7 +33,6 @@ def settings_view(request):
                 return redirect("user_settings:settings")
             messages.error(request, "Please fix the password errors below.")
         elif action == "preferences":
-            settings_obj.email_notifications = request.POST.get("email_notifications") == "on"
             settings_obj.public_profile = request.POST.get("public_profile") == "on"
             settings_obj.save()
             messages.success(request, "Preferences saved.")

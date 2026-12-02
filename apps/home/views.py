@@ -42,7 +42,7 @@ def _secondary_cta(user):
         return {"label": "Join the community", "url": reverse("register:register")}
     if user.role == ORGANIZER_ROLE:
         return {"label": "Host an event", "url": reverse("events:create")}
-    return None
+    return {"label": "My dashboard", "url": reverse("dashboards:home")}
 
 
 def home_view(request):

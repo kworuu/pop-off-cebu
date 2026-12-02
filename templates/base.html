@@ -21,6 +21,7 @@
                 <a href="{% url 'vendors:booth_directory' %}">Booths</a>
                                 <a href="{% url 'gigs:role_directory' %}">Gigs</a>
                 {% if user.is_authenticated %}
+                    <a href="{% url 'dashboards:home' %}">Dashboard</a>
                     {% if user.role == 'ORGANIZER' %}
                         <a href="{% url 'events:mine' %}">My events</a>
                         <a href="{% url 'vendors:needs_vendors' %}">Needs vendors</a>
