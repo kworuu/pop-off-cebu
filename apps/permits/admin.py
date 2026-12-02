@@ -1,5 +1,7 @@
 from django.contrib import admin, messages
 from django.db.models import Q
+from django.urls import reverse
+from django.utils.html import format_html
 from django.utils import timezone
 
 from .models import EventPermit, PermitType, VendorCompliance
@@ -18,6 +20,15 @@ class PermitTypeAdmin(admin.ModelAdmin):
 class EventPermitAdmin(admin.ModelAdmin):
     list_display = ("event", "permit_type", "status", "reference_no")
     list_filter = ("status", "permit_type")
+    exclude = ("document",)  # the raw widget links to the public /media/ path
+    readonly_fields = ("file_link",)
+
+    @admin.display(description="File")
+    def file_link(self, obj):
+        if not obj.pk or not obj.document:
+            return "No file"
+        url = reverse("permits:event_permit_file", args=[obj.pk])
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">Open file</a>', url)
 
 
 @admin.register(VendorCompliance)
@@ -35,9 +46,18 @@ class VendorComplianceAdmin(admin.ModelAdmin):
     ordering = ("-id",)
     actions = ["verify_documents", "mark_expired"]
 
+    exclude = ("document",)  # the raw widget links to the public /media/ path
+
     def get_readonly_fields(self, request, obj=None):
         # Whose document it is must not change once it exists.
-        return ("vendor", "permit_type") if obj else ()
+        return ("vendor", "permit_type", "file_link") if obj else ()
+
+    @admin.display(description="File")
+    def file_link(self, obj):
+        if not obj.pk or not obj.document:
+            return "No file"
+        url = reverse("permits:vendor_document_file", args=[obj.pk])
+        return format_html('<a href="{}" target="_blank" rel="noopener noreferrer">Open file</a>', url)
 
     @admin.display(description="File", boolean=True)
     def has_file(self, obj):

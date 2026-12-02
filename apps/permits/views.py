@@ -1,4 +1,8 @@
+import os
+
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -86,3 +90,38 @@ def event_permit_edit(request, slug, pk):
         messages.success(request, f"{permit.permit_type.name} updated.")
         return redirect("permits:event_permits", slug=event.slug)
     return render(request, "permits/event_permit_form.html", {"form": form, "event": event, "permit": permit})
+
+
+
+# ------------------------------------------------------ private file downloads
+# Uploaded permits and health cards are never served from /media/. These views
+# are the only way to open them, and anyone who is not allowed gets a 404 so the
+# file's existence is not revealed.
+
+def _serve_private_file(record, name_stem):
+    if not record.document:
+        raise Http404
+    try:
+        handle = record.document.open("rb")
+    except FileNotFoundError:
+        raise Http404
+    extension = os.path.splitext(record.document.name)[1]
+    return FileResponse(handle, as_attachment=False, filename=f"{name_stem}{extension}")
+
+
+@login_required
+def vendor_document_file(request, pk):
+    """A vendor's own document; staff can open any (to verify it)."""
+    record = get_object_or_404(VendorCompliance.objects.select_related("vendor", "permit_type"), pk=pk)
+    if not (request.user.is_staff or record.vendor_id == request.user.pk):
+        raise Http404
+    return _serve_private_file(record, f"{record.permit_type.code}-{record.vendor.username}")
+
+
+@login_required
+def event_permit_file(request, pk):
+    """The scan on one of an event's permits: its organizer, or staff."""
+    permit = get_object_or_404(EventPermit.objects.select_related("event", "permit_type"), pk=pk)
+    if not (request.user.is_staff or permit.event.organizer_id == request.user.pk):
+        raise Http404
+    return _serve_private_file(permit, f"{permit.permit_type.code}-{permit.event.slug}")
