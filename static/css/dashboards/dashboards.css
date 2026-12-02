@@ -37,3 +37,12 @@
     font-family: var(--font-mono);
     text-transform: uppercase;
 }
+
+a.stat-link {
+    text-decoration: none;
+    color: inherit;
+}
+
+a.stat-link:hover {
+    background: var(--paper-bg);
+}

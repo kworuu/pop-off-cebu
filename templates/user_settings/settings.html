@@ -63,12 +63,6 @@
                 <form method="post">
                     {% csrf_token %}
                     <input type="hidden" name="action" value="preferences">
-                    <div style="margin-bottom: 14px;">
-                        <label style="display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 13px;">
-                            <input type="checkbox" name="email_notifications" {% if user_settings.email_notifications %}checked{% endif %}>
-                            Receive Email Notifications for Matching Gigs & Bazaars
-                        </label>
-                    </div>
                     <div style="margin-bottom: 18px;">
                         <label style="display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 13px;">
                             <input type="checkbox" name="public_profile" {% if user_settings.public_profile %}checked{% endif %}>

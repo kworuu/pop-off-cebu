@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Vendor dashboard | Pop-off Cebu{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/events/events.css' %}">
+<link rel="stylesheet" href="{% static 'css/dashboards/dashboards.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">Vendor dashboard</h1>
+    <a href="{% url 'vendors:booth_directory' %}" class="button primary-green">Find open booths</a>
+</div>
+
+<h2 class="dash-section-title">My applications</h2>
+<div class="stat-grid">
+    {% for label, count in tiles %}
+    <div class="stat-tile"><span class="stat-label">{{ label }}</span><span class="stat-value">{{ count }}</span></div>
+    {% endfor %}
+</div>
+
+<h2 class="dash-section-title">My documents</h2>
+<div class="stat-grid">
+    {% for label, count in documents %}
+    <div class="stat-tile"><span class="stat-label">{{ label }}</span><span class="stat-value">{{ count }}</span></div>
+    {% endfor %}
+    <a href="{% url 'permits:my_documents' %}" class="stat-tile stat-link"><span class="stat-label">Manage</span><span class="stat-value">&rarr;</span></a>
+</div>
+
+<div class="window-card">
+    <div class="window-header"><span>MY_BOOTHS.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if booked %}
+        <table class="table">
+            <thead><tr><th>When</th><th>Event</th><th>Booth</th><th>Venue</th><th>Fee</th><th>Organizer notes</th></tr></thead>
+            <tbody>
+                {% for a in booked %}
+                <tr>
+                    <td>{{ a.booth_tier.event.start_at|date:"D, M j, g:i A" }}</td>
+                    <td><a href="{% url 'events:detail' a.booth_tier.event.slug %}">{{ a.booth_tier.event.title }}</a></td>
+                    <td>{{ a.booth_tier.name }}</td>
+                    <td>{{ a.booth_tier.event.venue.name }}<br><span class="help">{{ a.booth_tier.event.venue.district.name }}</span></td>
+                    <td>PHP {{ a.booth_tier.fee }}</td>
+                    <td>{% if a.organizer_notes %}{{ a.organizer_notes }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <div class="empty-state">
+                <h2>No booths confirmed yet</h2>
+                <p>Approved booths on upcoming events will show up here in date order.</p>
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+<div class="window-card">
+    <div class="window-header"><span>RECENT_APPLICATIONS.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if recent %}
+        <table class="table">
+            <thead><tr><th>Event</th><th>Booth</th><th>Applied</th><th>Status</th><th>Organizer notes</th></tr></thead>
+            <tbody>
+                {% for a in recent %}
+                <tr>
+                    <td><a href="{% url 'events:detail' a.booth_tier.event.slug %}">{{ a.booth_tier.event.title }}</a></td>
+                    <td>{{ a.booth_tier.name }}</td>
+                    <td>{{ a.applied_at|date:"M j, Y g:i A" }}</td>
+                    <td><span class="status-badge status-{{ a.status|lower }}">{{ a.get_status_display }}</span></td>
+                    <td>{% if a.organizer_notes %}{{ a.organizer_notes }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        <p class="meta-line"><a href="{% url 'vendors:my_applications' %}">See all my applications</a></p>
+        {% else %}
+            <div class="empty-state">
+                <h2>No applications yet</h2>
+                <p>Find a booth on an upcoming event and apply.</p>
+                <a href="{% url 'vendors:booth_directory' %}" class="button primary-green">Find open booths</a>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

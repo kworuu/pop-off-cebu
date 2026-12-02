@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Organizer dashboard | Pop-off Cebu{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/events/events.css' %}">
+<link rel="stylesheet" href="{% static 'css/dashboards/dashboards.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">Organizer dashboard</h1>
+    <a href="{% url 'events:create' %}" class="button primary-green">Host an event</a>
+</div>
+
+<div class="stat-grid">
+    {% for label, count in tiles %}
+    <div class="stat-tile"><span class="stat-label">{{ label }}</span><span class="stat-value">{{ count }}</span></div>
+    {% endfor %}
+</div>
+
+<div class="window-card">
+    <div class="window-header"><span>EVENT_HEALTH.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        {% if events %}
+        <table class="table">
+            <thead>
+                <tr><th>Event</th><th>RSVPs</th><th>Booths</th><th>Crew</th><th>Permits</th><th>Manage</th></tr>
+            </thead>
+            <tbody>
+                {% for e in events %}
+                <tr>
+                    <td>
+                        <a href="{% url 'events:detail' e.slug %}">{{ e.title }}</a>
+                        <span class="status-badge status-{{ e.status|lower }}">{{ e.get_status_display }}</span><br>
+                        <span class="help">{{ e.start_at|date:"D, M j, g:i A" }} / {{ e.venue.district.name }}</span>
+                    </td>
+                    <td><strong>{{ e.going }}</strong> going<br><span class="help">{{ e.interested }} interested</span></td>
+                    <td>{% if e.booth_slots %}<strong>{{ e.booth_approved }}</strong> of {{ e.booth_slots }} filled<br><span class="help">{{ e.booth_pending }} pending</span>{% else %}<span class="muted">No booth tiers</span>{% endif %}</td>
+                    <td>{% if e.gig_slots %}<strong>{{ e.gig_approved }}</strong> of {{ e.gig_slots }} filled<br><span class="help">{{ e.gig_open }} open / {{ e.gig_pending }} pending</span>{% else %}<span class="muted">No gig roles</span>{% endif %}</td>
+                    <td>{% if e.permit_total %}<strong>{{ e.permit_done }}</strong> of {{ e.permit_total }} ({{ e.permit_percent }}%){% else %}<span class="muted">None needed</span>{% endif %}</td>
+                    <td>
+                        <a href="{% url 'vendors:event_applications' e.slug %}">Booths</a> /
+                        <a href="{% url 'gigs:event_applications' e.slug %}">Gigs</a> /
+                        <a href="{% url 'permits:event_permits' e.slug %}">Permits</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+            <div class="empty-state">
+                <h2>No upcoming events</h2>
+                <p>Host an event to get a permit checklist and open it to vendors and performers.</p>
+                <a href="{% url 'events:create' %}" class="button primary-green">Host an event</a>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

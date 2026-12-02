@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Permit checklist | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <h1 class="page-title">Permit checklist</h1>
+    <a href="{% url 'events:detail' event.slug %}" class="button secondary">Back to {{ event.title }}</a>
+</div>
+
+{% if permits %}
+<p class="meta-line"><strong>{{ done }} of {{ total }}</strong> permits approved ({{ percent }}%). Check requirements with each office before filing. Office rules change.</p>
+<div class="window-card">
+    <div class="window-header"><span>PERMIT_CHECKLIST.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body scroll-x">
+        <table class="table">
+            <thead><tr><th>Permit</th><th>Issued by</th><th>Status</th><th>Reference</th><th>File</th><th>Notes</th><th></th></tr></thead>
+            <tbody>
+                {% for p in permits %}
+                <tr>
+                    <td><strong>{{ p.permit_type.name }}</strong>{% if p.permit_type.description %}<br><span class="help">{{ p.permit_type.description }}</span>{% endif %}</td>
+                    <td>{{ p.permit_type.issuing_office }}</td>
+                    <td><span class="status-badge status-{{ p.status|lower }}">{{ p.get_status_display }}</span></td>
+                    <td>{% if p.reference_no %}{{ p.reference_no }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{% if p.document %}<a href="{{ p.document.url }}" target="_blank" rel="noopener noreferrer">View file</a>{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td>{% if p.notes %}{{ p.notes }}{% else %}<span class="muted">None</span>{% endif %}</td>
+                    <td><a href="{% url 'permits:event_permit_edit' event.slug p.pk %}" class="button button-sm">Update</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="window-card">
+    <div class="window-body empty-state">
+        <h2>No permits apply</h2>
+        <p>Based on the details you entered, this event needs no permits on our checklist. Edit the event if its scale or activities change.</p>
+        <a href="{% url 'events:edit' event.slug %}" class="button secondary">Edit event</a>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

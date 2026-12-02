@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ permit.permit_type.name }} | Pop-off Cebu{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/events/events.css' %}">{% endblock %}
+
+{% block content %}
+<div class="window-card form-window wide">
+    <div class="window-header"><span>UPDATE_PERMIT.EXE</span>{% include "partials/_window_controls.html" %}</div>
+    <div class="window-body">
+        <h2>{{ permit.permit_type.name }}</h2>
+        <p class="form-subtitle">{{ event.title }} / issued by {{ permit.permit_type.issuing_office }}</p>
+
+        <form method="post" enctype="multipart/form-data" class="event-form" novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="notice">{{ form.non_field_errors }}</div>{% endif %}
+            {% include "events/_field.html" with field=form.status %}
+            {% include "events/_field.html" with field=form.reference_no %}
+            {% include "events/_field.html" with field=form.notes %}
+            {% if permit.document %}<p class="help">A file is on record: <a href="{{ permit.document.url }}" target="_blank" rel="noopener noreferrer">view it</a>. Choose a new file below to replace it.</p>{% endif %}
+            {% include "events/_field.html" with field=form.document %}
+            <div class="form-actions">
+                <button type="submit" class="button primary-green">Save</button>
+                <a href="{% url 'permits:event_permits' event.slug %}" class="button secondary">Cancel</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

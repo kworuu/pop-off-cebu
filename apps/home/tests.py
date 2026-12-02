@@ -85,3 +85,14 @@ class LaneRoutingTests(EventTestBase):
 
     def test_performer_lane_for_anonymous_points_to_registration(self):
         self.assertEqual(self.lane_urls()["Performer"], reverse("register:register"))
+
+    def test_hero_button_for_non_organizers_goes_to_the_dashboard(self):
+        for user in (self.attendee, User.objects.create_user("perf", password="pw-12345-test", role="PERFORMER")):
+            self.client.force_login(user)
+            cta = self.client.get(reverse("home:home")).context["secondary_cta"]
+            self.assertEqual(cta, {"label": "My dashboard", "url": reverse("dashboards:home")})
+
+    def test_hero_button_for_organizers_still_hosts_an_event(self):
+        self.client.force_login(self.organizer)
+        cta = self.client.get(reverse("home:home")).context["secondary_cta"]
+        self.assertEqual(cta["url"], reverse("events:create"))
